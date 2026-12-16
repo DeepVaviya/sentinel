@@ -1,0 +1,87 @@
+{
+  "mean": [
+    99.396,
+    36.6225,
+    21.7845
+  ],
+  "scale": [
+    95.90786299360457,
+    17.246579189798833,
+    21.48492633801661
+  ],
+  "weights": [
+    [
+      -0.5986538570766914,
+      -4.00105813574499,
+      -3.3120970437395476,
+      -3.1335384245766664
+    ],
+    [
+      0.6795793478872417,
+      5.534617494346343,
+      -1.2451898180496994,
+      -1.5312752846433737
+    ],
+    [
+      -0.5783000263181765,
+      -1.41825084214832,
+      6.1734064707889615,
+      -1.2120724759683557
+    ],
+    [
+      0.49737453550761773,
+      -0.11530851645300638,
+      -1.6161196089996945,
+      5.8768861851884155
+    ]
+  ],
+  "meta": {
+    "version": "lr-84afa4a41c",
+    "algorithm": "multiclass-logistic-regression",
+    "classes": [
+      "Healthy",
+      "Database slowdown",
+      "Worker saturation",
+      "Cache misses"
+    ],
+    "features": [
+      "Database ms",
+      "Worker CPU %",
+      "Cache miss %"
+    ],
+    "trainedAt": "2026-12-16T20:03:16.759Z",
+    "seed": 42,
+    "trainingRows": 4000,
+    "syntheticHoldout": {
+      "samples": 1000,
+      "correct": 995,
+      "confusionMatrix": [
+        [
+          249,
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          253,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          251,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          242
+        ]
+      ]
+    },
+    "note": "Trained and evaluated on synthetic data from the same generator. Not a measure of production accuracy."
+  }
+}

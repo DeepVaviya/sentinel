@@ -1,0 +1,16 @@
+{
+  "name": "@sentinel/ml",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Sentinel AI classifier: synthetic telemetry generator, logistic regression inference and training",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    "./telemetry": { "types": "./src/telemetry.d.ts", "default": "./src/telemetry.js" },
+    "./models/model.json": "./models/model.json"
+  },
+  "scripts": {
+    "train": "node training/train.js",
+    "test": "node --test \"tests/*.test.js\""
+  }
+}

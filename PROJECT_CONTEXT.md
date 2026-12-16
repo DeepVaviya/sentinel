@@ -1,0 +1,136 @@
+# PROJECT_CONTEXT.md: Sentinel AI
+
+This file lets a developer or AI coding agent pick up Sentinel AI in a new session without re-reading the whole codebase. Keep it current when architecture, conventions or phase status change.
+
+_Last updated: 2026-12-17 · version 0.2.0 · Phase 1 complete._
+
+---
+
+## 1. Vision
+
+**Sentinel AI: AI-Powered Autonomous Incident Detection, Root Cause Analysis and Recovery Platform.**
+
+The end goal is a platform where developers monitor applications in real time (logs, metrics, traces), ML models detect anomalies and predict failures, the probable root cause is ranked with evidence, corrective actions are recommended, approved recoveries are executed in isolated environments and verified, and an AI copilot plus a 3D infrastructure map help investigation. The target engineering quality and usability is comparable to Datadog, Grafana, Sentry, New Relic or Better Stack, with an original identity. It is the owner's flagship portfolio project.
+
+**Hard constraints**: ₹0 budget, no paid APIs, no credit card, no GPU, no Python backend (Python only in Colab notebooks), MERN + TypeScript, runs fully locally on Windows 10/11 with npm, no hard-coded secrets, nothing deployed or pushed externally without explicit approval, never fake data presented as real.
+
+## 2. Current state (v0.2)
+
+A working MERN foundation where **all telemetry is simulated** and labelled as such. Users register (and become owner of a new organization), create projects, and run a server-side simulator per project. Each sample is classified by the preserved v0.1 logistic regression model, persisted, and fed into an incident lifecycle state machine. Incidents, timelines and metrics stream to the browser over Socket.IO.
+
+v0.1 (the original prototype: a single React page polling `/api/sample/:id`, with client-side lifecycle) is archived in `legacy/v0.1/`. All of its behaviour was carried forward: the same generator, weights, three-prediction rules and playbook text.
+
+## 3. Repository layout
+
+| Path                 | Role                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package.json`       | npm workspaces root (`packages/shared`, `ml`, `backend`, `frontend`) and all root scripts                                                                                                   |
+| `frontend/`          | `@sentinel/frontend`: React 19 + Vite 8 + Tailwind 4 SPA                                                                                                                                    |
+| `backend/`           | `@sentinel/backend`: Express 5 + Socket.IO + Mongoose API                                                                                                                                   |
+| `packages/shared/`   | `@sentinel/shared`: TS source consumed directly (no build step): constants, roles/permissions, scenarios, lifecycle enums, DTO types, socket event types, Zod schemas                       |
+| `ml/`                | `@sentinel/ml`: plain-JS classifier (`src/telemetry.js` unchanged from v0.1), `model-utils.js` (version hash, validation), `training/train.js`, `models/model.json`, `tests/`, `notebooks/` |
+| `docs/`              | architecture, API reference, development docs and the manual UI test plan                                                                                                                   |
+| `legacy/v0.1/`       | Original prototype files, for reference only (imports are no longer valid)                                                                                                                  |
+| `docker-compose.yml` | Optional MongoDB 8 with a named volume                                                                                                                                                      |
+
+The user asked for **separate frontend and backend folders** at the top level (instead of `apps/web` and `apps/api`). Keep it that way.
+
+## 4. Architectural decisions (and why)
+
+1. **Workspace packages ship source.** `@sentinel/shared` exports `.ts` and `@sentinel/ml` exports `.js` + `.d.ts`. Vite and tsx compile them directly; the backend production build (`tsup`) bundles them via `noExternal`. This avoids a build-order dependency in dev.
+2. **The simulation runs on the server** (`backend/src/services/simulation/manager.ts`). One `Runtime` per project in memory, plus a **unique partial index** `{project}` where `status: 'running'` on `SimulationSession`. Every mutation for a project (tick, start, stop, recover, acknowledge) runs through a **per-project promise lock**. Interval ticks skip if the previous tick is still running.
+3. **Model input isolation.** `InferenceService.predict(x)` receives only `[dbMs, cpuPct, cacheMissPct]`. The injected scenario is stored as `MetricSample.injectedScenario` (ground truth) and is never passed to the model. A test spies on `predict` to assert this.
+4. **Pure lifecycle** (`services/simulation/lifecycle.ts`): `step(state, classIndex) → { next, actions }`. The manager executes the actions (DB writes, events, socket emits). Rules: open after `DETECTION_STREAK = 3` consecutive matching abnormal predictions; while open/investigating, record `prediction_changed` once per change; `recovery_approved` → `verifying` on the next tick; resolve after `VERIFICATION_STREAK = 3` consecutive healthy predictions; an abnormal prediction during verification resets the streak.
+5. **Duplicate incident prevention**: an app-level check plus a **unique partial index** `{project, isActive}` where `isActive: true`. If the index fires (race), the manager attaches to the existing incident.
+6. **Incident numbers** come from an atomic `$inc` on `Organization.incidentSeq` and are formatted as `INC-0001` per organization.
+7. **Auth**: an opaque 32-byte token in the `sentinel_session` HttpOnly/SameSite=Lax cookie. The DB stores `sha256(token)` with a TTL index on `expiresAt`. The active organization is stored on the session (`PATCH /auth/session` switches it). Logout deletes the session and disconnects that session's sockets (`session:<id>` room).
+8. **CSRF**: a signed double-submit token: `nonce.HMAC(SESSION_SECRET, sha256(sessionCookie)|'anonymous' : nonce)` in the non-HttpOnly `sentinel_csrf` cookie, echoed in `X-CSRF-Token` for every non-GET request. Login, register and logout re-issue it for the new session binding. The frontend reads the cookie on every mutation and refetches `/auth/csrf` once on `CSRF_INVALID`.
+9. **Realtime**: `RealtimeHub` wraps Socket.IO. Rooms are `project:<id>`, `org:<id>` and `session:<id>`. Incident events go to the **union** of project and org rooms in one emit (`io.to([a, b])`), so a socket in both receives them exactly once (this is tested). Subscriptions re-validate the session and check that the project belongs to the socket's organization.
+10. **Frontend realtime**: one `SocketManager` per tab (`frontend/src/services/socket.ts`) with a dispatcher registry (handlers survive reconnects; `on()` returns an unsubscribe) and **ref-counted** project watches. On every (re)connect it re-subscribes and delivers a fresh snapshot (recent 120 samples, state, active incident), then merges it into the bounded 300-sample buffer, de-duplicated by timestamp.
+11. **Error rate** isn't produced by the v0.1 generator. It is derived consistently from simulated latency (`backend/src/services/simulation/telemetry.ts`), displayed, but never fed to the model.
+12. **Severity** is rule-based on average response time of the evidence (≥600 critical, ≥350 high, ≥200 medium, else low). **Service health** uses rule thresholds in `packages/shared/src/constants.ts` (`SERVICES`), independent of the model.
+13. **MongoDB down**: `bufferCommands=false`, so queries fail fast and map to `503 DATABASE_UNAVAILABLE`. The API keeps retrying the connection, and `/ready` returns 503.
+14. **Restart behaviour**: sessions still `running` at boot are marked `interrupted`. Active incidents persist; starting the simulator again resumes the lifecycle from the incident's status.
+
+## 5. Data model (MongoDB, `backend/src/models`)
+
+| Collection           | Key fields                                                                                                                                                                                                                                                                                           | Indexes / retention                                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `users`              | name, email (lowercase), passwordHash (`select:false`), lastLoginAt                                                                                                                                                                                                                                  | unique email                                                                                                     |
+| `organizations`      | name, slug, incidentSeq, createdBy                                                                                                                                                                                                                                                                   | unique slug                                                                                                      |
+| `memberships`        | user, organization, role (owner/admin/developer/viewer)                                                                                                                                                                                                                                              | unique (user, organization)                                                                                      |
+| `sessions`           | tokenHash, user, activeOrganization, expiresAt, lastSeenAt, userAgent, ip                                                                                                                                                                                                                            | unique tokenHash; TTL on expiresAt                                                                               |
+| `projects`           | organization, name, slug, description, environment, createdBy                                                                                                                                                                                                                                        | unique (organization, slug)                                                                                      |
+| `metricsamples`      | organization, project, simulationSession, ts, source='simulator', responseMs, dbMs, cpuPct, cacheMissPct, errorRatePct, injectedScenario, prediction{classIndex,label,confidence,probabilities,modelVersion,predictedAt}, expiresAt                                                                  | (project, ts), (organization, ts); TTL on expiresAt (`METRIC_RETENTION_HOURS`, default 24)                       |
+| `simulationsessions` | organization, project, startedBy, scenario, status (running/stopped/interrupted), startedAt, stoppedAt, stopReason, scenarioChanges[]                                                                                                                                                                | **unique partial (project) where running**                                                                       |
+| `incidents`          | organization, project, number, key, title, status, isActive, severity, category, service, fingerprint, detectedAt, acknowledgedAt/By, recoveryApprovedAt, resolvedAt, modelVersion, prediction, evidence[], metricsBefore/AtDetection/After, recommendedAction, investigation[], recoveryApprovals[] | **unique partial (project, isActive) where isActive**; unique (organization, number); (organization, detectedAt) |
+| `incidentevents`     | organization, project, incident, type, fromStatus, toStatus, message, actor, actorName, data, at, seq                                                                                                                                                                                                | (incident, at, seq)                                                                                              |
+| `auditlogs`          | organization, user, action, targetType, targetId, metadata, ip, requestId, createdAt                                                                                                                                                                                                                 | TTL 180 days                                                                                                     |
+
+Incident statuses: `open → investigating → recovery_approved → verifying → resolved`. UI phases add `monitoring` and `anomaly_detected` in front (`MONITOR_PHASES`).
+
+## 6. Roles and permissions (`packages/shared/src/constants.ts`)
+
+| Permission                                                 | Minimum role |
+| ---------------------------------------------------------- | ------------ |
+| project:read, incident:read                                | viewer       |
+| incident:acknowledge, simulation:control, recovery:approve | developer    |
+| project:create, project:update                             | admin        |
+| project:delete                                             | owner        |
+
+The server checks permissions with `requirePermission()` (`backend/src/middleware/auth.ts`). The UI uses `useCan()` only as a hint.
+
+## 7. API and realtime contract
+
+Prefix `/api/v1`. Envelope `{ data }` / `{ error: { code, message, details, requestId } }`. Full list: `docs/api/reference.md`. Socket event types are in `packages/shared/src/socket.ts`; REST DTOs are in `packages/shared/src/dto.ts`. **Change the shared types first**, then both sides.
+
+## 8. ML
+
+- Classes: `['Healthy','Database slowdown','Worker saturation','Cache misses']`. Features: `['Database ms','Worker CPU %','Cache miss %']`. Playbook `actions` live in `ml/src/telemetry.js`.
+- `npm run train` is deterministic (seed 42) and reproduces the shipped weights exactly. It writes a `meta` block (version, trainedAt, synthetic holdout 995/1000, confusion matrix, disclaimer).
+- Version = `lr-` + the first 10 hex characters of sha256(mean, scale, weights). Notebook output without `meta` still works (the version is computed on load).
+- Never claim production accuracy. Always present predictions as probable causes.
+
+## 9. Frontend conventions
+
+- Theme tokens: `frontend/src/styles/globals.css` (`@theme`: bg, bg-2, card, elevated, border, accent #56E6C2, accent-2 #779EFF, warning, critical, fg, muted). Fonts are Geist Variable and JetBrains Mono Variable via @fontsource (no CDN).
+- UI primitives: `components/ui/*` (Button, LinkButton, Card, Badge/StatusDot/SimulatedBadge, Input/Select/Textarea/Field, Dialog, Menu, Skeleton/EmptyState/ErrorState, PageHeader). Use `LinkButton` for navigation; never put a `<button>` inside an `<a>`.
+- Charts: `components/charts/echart.tsx` (tree-shaken ECharts core, ResizeObserver, reduced-motion aware) plus option builders in `theme.ts`.
+- Data: TanStack Query (`services/endpoints.ts` with `queryKeys`), Zustand for UI preferences only (`stores/ui-store.ts`, persisted), and connection status (`stores/connection-store.ts`). **Never store auth tokens client-side.**
+- Every simulated value must carry the **SIMULATED DATA** badge context. Unfinished features appear only in the sidebar "Planned" group (non-interactive), never as fake pages.
+- Respect `prefers-reduced-motion` (CSS media query and `<MotionConfig reducedMotion="user">`).
+
+## 10. Backend conventions
+
+- Controllers are thin. Validate input with `parseInput(schema, value)` using the shared Zod schemas, and throw `HttpError` helpers (`utils/http-error.ts`).
+- Always scope queries by `organizationId` from `orgContext(req)`. Return 404, not 403, for other tenants' resources.
+- Audit important actions with `audit(req, {...})`. It is best-effort and never fails a request.
+- Use `returnDocument: 'after'` (Mongoose 9 deprecates `new: true`).
+- Tests: `backend/src/tests`. `startTestApp()` gives each file a random DB, a manual-tick simulation manager (`autoTick:false`) and a seeded RNG. Drive the engine with `services.simulations.tick(projectId)`.
+
+## 11. Important files
+
+| Concern                | File                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Env/config             | `backend/src/config/env.ts`, `.env.example`                                                                                                       |
+| App + middleware order | `backend/src/app.ts`, `backend/src/routes/index.ts`                                                                                               |
+| Simulation engine      | `backend/src/services/simulation/{manager,lifecycle,telemetry}.ts`                                                                                |
+| Inference              | `backend/src/services/inference.service.ts`                                                                                                       |
+| Sockets                | `backend/src/sockets/index.ts`, `backend/src/services/realtime.ts`, `frontend/src/services/socket.ts`, `frontend/src/hooks/use-project-stream.ts` |
+| Auth                   | `backend/src/services/auth.service.ts`, `backend/src/middleware/{auth,csrf}.ts`, `frontend/src/services/api.ts`                                   |
+| Dashboard aggregation  | `backend/src/services/dashboard.service.ts`                                                                                                       |
+| Seed                   | `backend/src/scripts/seed.ts`                                                                                                                     |
+| Shared contract        | `packages/shared/src/{constants,dto,schemas,socket}.ts`                                                                                           |
+| Pages                  | `frontend/src/pages/*.tsx`, router in `frontend/src/App.tsx`                                                                                      |
+
+## 12. Commands
+
+`npm run dev | dev:api | dev:web | build | start | test | lint | typecheck | train | seed [-- --reset] | db:up | db:down`. Tests need MongoDB on `127.0.0.1:27017` (or `MONGODB_URI_TEST`).
+
+## 13. Known limitations
+
+See README › Current limitations: simulated data only, derived error rate, synthetic-only model evaluation, no invitations UI, simulations stop on restart, a single process without a Socket.IO Redis adapter, and manual UI testing.
+
+## 14. Next phase (Phase 2: ShopSphere)
+
+Build a separate, local, multi-service demo shop (storefront API, checkout, order worker, MongoDB, Redis) with traffic generation and reversible fault switches. Keep it in its own folder (for example `demo/shopsphere/`) with its own Compose profile. Don't change the Sentinel data contract yet. Phase 3 adds the SDK and ingestion that connect the two. See `ROADMAP.md`.

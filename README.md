@@ -1,0 +1,323 @@
+# Sentinel AI
+
+**AI-powered incident detection, root cause hints and approved recovery for web applications.**
+
+Sentinel AI watches application telemetry, classifies abnormal behaviour with a trained model, opens incidents with supporting evidence, recommends an investigation, and closes the loop only after an operator approves a recovery and live predictions confirm it worked.
+
+> **Status: v0.2 (Phase 1 of 12).** This is a working MERN foundation. All telemetry comes from a built-in simulator and is labelled **SIMULATED DATA** throughout the UI. Recovery resets only the simulator. Sentinel does not yet monitor real applications or change any real infrastructure. See [ROADMAP.md](ROADMAP.md).
+
+---
+
+## Contents
+
+- [Problem and solution](#problem-and-solution)
+- [Features in v0.2](#features-in-v02)
+- [Architecture](#architecture)
+- [Technology stack](#technology-stack)
+- [Folder structure](#folder-structure)
+- [Installation (Windows 10/11)](#installation-windows-1011)
+- [Environment variables](#environment-variables)
+- [Database setup](#database-setup)
+- [Commands](#commands)
+- [Using the Simulation Laboratory](#using-the-simulation-laboratory)
+- [Machine learning](#machine-learning)
+- [API overview](#api-overview)
+- [Testing](#testing)
+- [Security model](#security-model)
+- [Current limitations](#current-limitations)
+- [Roadmap](#roadmap)
+
+---
+
+## Problem and solution
+
+When a checkout slows down, on-call engineers have to work out quickly whether the database is struggling, workers are saturated, or caches are missing. Dashboards show the symptoms, but they don't say which fault is most likely, what to check first, or whether a fix actually worked.
+
+Sentinel AI does four things:
+
+1. **Detect.** A classifier reads each telemetry sample (database time, worker CPU, cache miss rate). It opens an incident only after **three consecutive matching abnormal predictions**, which filters out single-sample noise.
+2. **Explain.** Each incident records the triggering evidence samples, class probabilities, the model version, and before/during snapshots. It presents a recommended investigation. The prediction is shown as a _probable_ cause, never as a confirmed one.
+3. **Approve.** Recovery requires a human with the right role to approve it. The approval, the approver and an optional note are written to the incident timeline.
+4. **Verify.** The incident resolves only after **three consecutive healthy predictions**. A single abnormal sample resets the count.
+
+## Features in v0.2
+
+| Area           | What works today                                                                                                                                                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authentication | Register, login, logout, persistent HttpOnly-cookie sessions, server-side expiry, CSRF protection, rate limiting, password change (signs out your other sessions)                                                                             |
+| Organizations  | Users belong to organizations with **Owner / Admin / Developer / Viewer** roles. Permissions are enforced on the server for every request and socket subscription                                                                             |
+| Projects       | Create, list, view, edit and delete projects. Each project is isolated to its organization                                                                                                                                                    |
+| Dashboard      | Health, average latency, CPU, error rate, active incidents and database latency. Charts for response time, CPU, database time, cache misses and incident history. Also recent incidents, service health, a live event timeline and model info |
+| Live Metrics   | Real-time charts over Socket.IO, live class-probability chart, a bounded 300-sample buffer, and automatic backfill after reconnecting                                                                                                         |
+| Simulation Lab | Four scenarios (healthy, database slowdown, worker saturation, cache misses), lifecycle stepper, streak meters, injected-vs-predicted comparison, acknowledge and approve-recovery actions, live timeline                                     |
+| Incidents      | Filter by status, severity, project, category and date range, with pagination. The detail page shows the timeline, evidence, probabilities, before/after metrics and approval history                                                         |
+| ML             | The original v0.1 logistic regression model, its training script, tests and Colab notebook, preserved. A reusable inference service adds input validation and model versioning                                                                |
+| Ops            | Structured logs (Pino), request IDs, a `Server-Timing` header, `/health` and `/ready`, graceful shutdown, and an API that starts and reports 503 while MongoDB is down                                                                        |
+
+## Architecture
+
+```
+ Browser (React SPA, :5173 in dev)
+   │  HTTP /api/v1/*  +  WebSocket /socket.io   (same origin via Vite proxy)
+   ▼
+ Express API + Socket.IO (:4000)
+   ├─ middleware: request id → logging → helmet → CORS → JSON → cookies → CSRF → auth → RBAC
+   ├─ controllers → services
+   │     ├─ SimulationManager  (one worker per project; per-project lock)
+   │     │     tick: generate sample → InferenceService.predict(x) → MetricSample
+   │     │           → lifecycle state machine → Incident / IncidentEvent → Socket.IO rooms
+   │     ├─ InferenceService   (loads ml/models/model.json once; validates input)
+   │     ├─ ProjectService, DashboardService, incident queries, auth, audit
+   │     └─ RealtimeHub        (project / organization / session rooms)
+   ▼
+ MongoDB (local service, Docker or Atlas)
+```
+
+Key decisions (see [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the full list):
+
+- **The simulation runs on the server**, not in the browser. One worker runs per project, enforced in memory _and_ by a unique partial index on running `SimulationSession` documents. Opening many tabs never multiplies workers.
+- **The model never sees the injected scenario.** `predict()` receives only the 3-feature vector. The injected scenario is stored separately as ground truth for the lab view and future evaluation.
+- **Duplicate incidents are impossible at the database level.** A unique partial index allows one active incident per project.
+- **The lifecycle is a pure state machine** (`backend/src/services/simulation/lifecycle.ts`), unit-tested independently of the database.
+
+More detail: [docs/architecture/overview.md](docs/architecture/overview.md).
+
+## Technology stack
+
+| Layer    | Technologies                                                                                                                                                                                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend | React 19, TypeScript, Vite 8, Tailwind CSS 4, Radix UI primitives (shadcn-style components), Lucide icons, React Router 8, TanStack Query 5, Zustand, React Hook Form + Zod, Apache ECharts 6, Motion, Sonner toasts, Geist + JetBrains Mono (bundled locally) |
+| Backend  | Node.js 22+, Express 5, TypeScript, MongoDB + Mongoose 9, Socket.IO 4, Zod 4, Pino, Helmet, express-rate-limit, bcryptjs                                                                                                                                       |
+| ML       | Plain JavaScript multiclass logistic regression (no Python runtime required), optional Google Colab notebook                                                                                                                                                   |
+| Tooling  | npm workspaces, ESLint 10 + typescript-eslint, Prettier, Vitest, Supertest, socket.io-client, tsx, tsup, concurrently, Docker Compose (optional MongoDB)                                                                                                       |
+
+TypeScript is pinned to `~6.0` because typescript-eslint does not support TypeScript 7 yet.
+
+## Folder structure
+
+```
+sentinel/
+├─ frontend/                 React + Vite web console (npm workspace @sentinel/frontend)
+│  └─ src/
+│     ├─ components/         ui primitives, brand (logo), charts (ECharts wrapper + theme)
+│     ├─ features/           auth, incidents, metrics, projects, simulation building blocks
+│     ├─ hooks/              session, projects, live project stream
+│     ├─ layouts/            app shell (sidebar, top bar), auth layout
+│     ├─ pages/              one file per route
+│     ├─ services/           REST client (CSRF aware), endpoints, socket manager, query client
+│     ├─ stores/             Zustand UI + connection state
+│     ├─ styles/             Tailwind theme tokens (Midnight Titanium)
+│     └─ utils/              formatting, bounded buffers, cn()
+├─ backend/                  Express + Socket.IO API (npm workspace @sentinel/backend)
+│  └─ src/
+│     ├─ config/             env validation, logger, database, paths
+│     ├─ controllers/        HTTP handlers (thin)
+│     ├─ middleware/         request context, auth + RBAC, CSRF, errors
+│     ├─ models/             Mongoose schemas and indexes
+│     ├─ routes/             /api/v1 router
+│     ├─ services/           auth, projects, incidents, dashboard, inference, realtime, simulation/*
+│     ├─ sockets/            authenticated Socket.IO server
+│     ├─ scripts/seed.ts     development seed
+│     ├─ tests/              Vitest + Supertest + socket.io-client
+│     └─ types/              Express request augmentation
+├─ packages/shared/          Types, constants, roles, scenarios, Zod schemas used by both apps
+├─ ml/                       Classifier: src/ (generator + predict), training/, models/model.json,
+│                            tests/, notebooks/Sentinel-Training.ipynb
+├─ docs/                     architecture/, api/, development/
+├─ legacy/v0.1/              The original single-page prototype, kept for reference (not wired in)
+├─ docker-compose.yml        Optional local MongoDB with a persistent volume
+├─ .env.example
+├─ README.md · PROJECT_CONTEXT.md · ROADMAP.md
+└─ package.json              Workspace root and scripts
+```
+
+## Installation (Windows 10/11)
+
+**Prerequisites**
+
+1. **Node.js 22.22 or newer** (Node 24 LTS also works) with npm 10+. Check with `node -v` and `npm -v`.
+2. **MongoDB**, using either option below (see [Database setup](#database-setup)):
+   - MongoDB Community Server installed as a Windows service (recommended), or
+   - Docker Desktop, then `npm run db:up`.
+3. Git (optional) and VS Code (recommended).
+
+**Steps** (PowerShell or the VS Code terminal, inside the project folder)
+
+```powershell
+npm install
+Copy-Item .env.example .env
+npm run secret --workspace backend   # copy the output into SESSION_SECRET in .env
+npm run seed                          # optional: demo organization, projects and history
+npm run dev                           # starts API (:4000) and web (:5173)
+```
+
+Open **http://localhost:5173**. Register a new account, or sign in with the credentials the seed printed.
+
+> Windows notes: the project uses only cross-platform npm scripts. If port 5173 or 4000 is busy, stop the other process or change `PORT` (API) in `.env`. The Vite port is fixed (`strictPort`) so the proxy and CORS settings stay consistent. If PowerShell blocks `npm` scripts, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+
+## Environment variables
+
+All variables are documented in [.env.example](.env.example). The backend validates them at startup and exits with a clear message if one is invalid. Empty values count as unset.
+
+| Variable                                     | Default                                       | Purpose                                                              |
+| -------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
+| `MONGODB_URI`                                | `mongodb://127.0.0.1:27017/sentinel`          | Local or Atlas (`mongodb+srv://…`) connection string                 |
+| `SESSION_SECRET`                             | random per process in dev                     | Signs CSRF tokens. **Required in production**, ≥ 32 characters       |
+| `PORT` / `HOST`                              | `4000` / `127.0.0.1`                          | API bind address                                                     |
+| `CLIENT_ORIGIN`                              | `http://localhost:5173,http://127.0.0.1:5173` | Allowed browser origins (CORS + WebSocket)                           |
+| `SESSION_TTL_HOURS`                          | `168`                                         | Session lifetime                                                     |
+| `COOKIE_SECURE`                              | `false` (dev)                                 | Set `true` behind HTTPS                                              |
+| `AUTH_RATE_LIMIT_MAX`                        | `20`                                          | Login/register attempts per IP per 15 minutes                        |
+| `SIMULATION_TICK_MS`                         | `1000`                                        | Simulator sample interval                                            |
+| `METRIC_RETENTION_HOURS`                     | `24`                                          | TTL for stored samples                                               |
+| `MODEL_PATH`                                 | `ml/models/model.json`                        | Model file loaded at startup                                         |
+| `LOG_LEVEL`                                  | `info`                                        | Pino log level                                                       |
+| `SEED_OWNER_EMAIL/PASSWORD`, `SEED_VIEWER_*` | generated                                     | Seed credentials                                                     |
+| `MONGODB_URI_TEST`                           | `mongodb://127.0.0.1:27017`                   | MongoDB server used by tests (a fresh random database per test file) |
+
+## Database setup
+
+Atlas isn't needed for local development. Choose one option:
+
+**A. MongoDB Community Server (Windows service)**
+
+1. Download the MSI from https://www.mongodb.com/try/download/community and choose _Install MongoD as a Service_.
+2. It listens on `127.0.0.1:27017`, which matches the default `MONGODB_URI`.
+
+**B. Docker**
+
+```powershell
+npm run db:up     # mongo:8.0 on 127.0.0.1:27017 with the named volume sentinel-mongo
+npm run db:down   # stop it (data is kept)
+```
+
+**C. MongoDB Atlas (optional, free M0 tier)**: put the `mongodb+srv://…/sentinel` URI in `MONGODB_URI` and allow your IP address in Atlas Network Access.
+
+Indexes (unique, partial and TTL) are created automatically when the API connects. If MongoDB is down, the API still starts, retries every 5 seconds, reports `503` on `/api/v1/ready`, and returns `503 DATABASE_UNAVAILABLE` for data requests. The UI shows a "Backend unreachable / database unavailable" state with a retry button.
+
+## Commands
+
+Run from the repository root.
+
+| Command                                    | What it does                                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `npm install`                              | Installs all workspaces                                                                        |
+| `npm run dev`                              | Starts the API (tsx watch) and the web app (Vite) together                                     |
+| `npm run dev:api` / `npm run dev:web`      | Starts one side only                                                                           |
+| `npm run build`                            | Bundles the API (`backend/dist`) and builds the SPA (`frontend/dist`)                          |
+| `npm start`                                | Runs the built API. With `NODE_ENV=production` it also serves `frontend/dist` on the same port |
+| `npm run test`                             | ML tests (node:test), then API tests (Vitest + MongoDB), then frontend unit tests              |
+| `npm run lint` / `npm run lint:fix`        | ESLint across all workspaces                                                                   |
+| `npm run typecheck`                        | `tsc --noEmit` for shared, backend and frontend                                                |
+| `npm run format`                           | Prettier                                                                                       |
+| `npm run train`                            | Retrains the classifier and writes `ml/models/model.json`                                      |
+| `npm run seed` / `npm run seed -- --reset` | Creates (or recreates) the demo organization                                                   |
+| `npm run db:up` / `npm run db:down`        | Optional Docker MongoDB                                                                        |
+
+## Using the Simulation Laboratory
+
+1. Sign in as a Developer, Admin or Owner, then open **Simulation Lab**. Pick the project in the top bar.
+2. Click **Start monitoring**. Healthy samples stream once per second and the lifecycle shows _Monitoring_.
+3. Click **Inject fault** on _Database slowdown_. The abnormal streak meter fills 1/3 → 3/3, the phase moves to _Anomaly detected_ and then _Incident open_, and a toast announces the incident.
+4. Read the incident panel: prediction probabilities, the playbook action and the investigation steps. Optionally click **Acknowledge**, which moves the incident to _Investigating_.
+5. Click **Approve simulated recovery**, add a note and confirm. The simulator resets to healthy conditions, the phase moves to _Verifying_, and after three healthy predictions the incident becomes _Resolved_.
+6. Try **Cache misses**. Database time rises there too, which shows why correlation alone can't establish a cause.
+7. Open **Incidents** → the incident to see the timeline, evidence and before/after metrics.
+
+Recovery affects only the simulator. No operating system setting, real service, external infrastructure or cloud resource is ever touched.
+
+## Machine learning
+
+| Item                                                           | Location                                    |
+| -------------------------------------------------------------- | ------------------------------------------- |
+| Generator + `predict()` (unchanged from v0.1)                  | `ml/src/telemetry.js`                       |
+| Version hash + model validation                                | `ml/src/model-utils.js`                     |
+| Training (seed 42, 4,000 train / 1,000 holdout, 20 epochs SGD) | `ml/training/train.js`                      |
+| Trained weights + metadata                                     | `ml/models/model.json`                      |
+| Tests                                                          | `ml/tests/*.test.js`                        |
+| Colab notebook                                                 | `ml/notebooks/Sentinel-Training.ipynb`      |
+| Server inference                                               | `backend/src/services/inference.service.ts` |
+
+**Classes:** 0 Healthy, 1 Database slowdown, 2 Worker saturation, 3 Cache misses.
+**Features:** database ms, worker CPU %, cache miss %.
+
+```powershell
+npm run train    # prints the confusion matrix and rewrites ml/models/model.json
+npm run test:ml
+```
+
+Retraining is deterministic and reproduces the shipped weights exactly. The shipped model classifies **995/1000 synthetic holdout samples** correctly. Train and test data come from the same simple generator, so **this number does not represent real-world accuracy**. Mixed faults, unknown causes and changing traffic are out of scope.
+
+The model version (`lr-<sha256 prefix>`) is derived from the weights, so every prediction and incident records exactly which weights produced it. If `model.json` is missing or invalid, the API still runs, `/ready` reports `model: unavailable`, samples are stored without predictions, and no incidents open.
+
+**Colab:** upload `ml/notebooks/Sentinel-Training.ipynb` at https://colab.research.google.com, use a CPU runtime, run all cells, and copy the downloaded `model.json` to `ml/models/model.json`.
+
+## API overview
+
+All endpoints are under `/api/v1`. Successful responses return `{ "data": … }`. Errors return `{ "error": { code, message, details?, requestId } }`. Full reference: [docs/api/reference.md](docs/api/reference.md).
+
+| Method           | Path                                                                  | Auth / role                 |
+| ---------------- | --------------------------------------------------------------------- | --------------------------- |
+| GET              | `/health`, `/ready`                                                   | public                      |
+| GET              | `/auth/csrf`                                                          | public                      |
+| POST             | `/auth/register`, `/auth/login`                                       | public + CSRF, rate limited |
+| POST             | `/auth/logout`                                                        | session                     |
+| GET/PATCH        | `/auth/me`                                                            | session                     |
+| POST             | `/auth/change-password`                                               | session                     |
+| PATCH            | `/auth/session` (switch organization)                                 | session                     |
+| GET              | `/model`                                                              | session                     |
+| GET              | `/dashboard/overview?projectId&range`                                 | viewer+                     |
+| GET/POST         | `/projects`                                                           | viewer+ / admin+            |
+| GET/PATCH/DELETE | `/projects/:id`                                                       | viewer+ / admin+ / owner    |
+| GET              | `/incidents?status&severity&projectId&category&from&to&page&pageSize` | viewer+                     |
+| GET              | `/incidents/:id`                                                      | viewer+                     |
+| POST             | `/incidents/:id/acknowledge`                                          | developer+                  |
+| GET              | `/simulations/scenarios`, `/simulations/state?projectId`              | viewer+                     |
+| POST             | `/simulations/start`, `/simulations/stop`                             | developer+                  |
+| POST             | `/simulations/recover`                                                | developer+                  |
+
+Socket.IO events (`/socket.io`, cookie-authenticated): client sends `project:subscribe` / `project:unsubscribe`; server sends `metrics:sample`, `simulation:state`, `incident:created`, `incident:updated`, `incident:event`, `session:revoked`.
+
+## Testing
+
+```powershell
+npm run test        # requires MongoDB on 127.0.0.1:27017 (or MONGODB_URI_TEST)
+npm run lint
+npm run typecheck
+npm run build
+```
+
+| Suite                           | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ml/tests` (8)                  | Reference classifications, probability sums, version stability, model validation, scenario-free prediction                                                                                                                                                                                                                                                                                                                                                                                            |
+| `backend/src/tests` (43)        | Registration, login, logout, session expiry and replay, CSRF, protected endpoints, validation, project CRUD, organization isolation, role permissions, ML inference and unavailable model, the full simulation lifecycle, duplicate incident prevention (app + DB index), concurrent tab starts, recovery verification, filters/pagination, dashboard aggregation, WebSocket auth, origin check, tenant isolation, reconnect resync, exactly-once delivery, logout revocation, security headers, CORS |
+| `frontend/src/**/*.test.ts` (6) | Bounded chart buffers, formatting, role matrix                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+Each API test file uses its own randomly named database and drops it afterwards. UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
+
+## Security model
+
+- Sessions: a 256-bit random token in an **HttpOnly, SameSite=Lax** cookie. Only its SHA-256 hash is stored. A TTL index removes expired sessions, and logout deletes the session and disconnects its sockets.
+- CSRF: a signed double-submit token bound to the session, required on every state-changing request.
+- Passwords: bcrypt (12 rounds), with a timing-equalised login for unknown emails and generic error messages.
+- Every query is scoped by organization. Cross-tenant IDs return 404. Roles are checked on the server.
+- Helmet security headers and CSP, an allow-list for CORS and WebSocket origins, a 100 kB JSON limit, and rate-limited authentication.
+- No tokens in `localStorage`. No hard-coded credentials: the seed generates random passwords unless you set them in `.env`.
+
+## Current limitations
+
+- All telemetry is **simulated**. There is no SDK, OpenTelemetry or real-application ingestion yet.
+- Error rate is derived from simulated latency (timeouts above ~250 ms). The model doesn't use it.
+- The classifier is trained and evaluated on synthetic data from the same generator. It has no "unknown" class and handles single faults only.
+- Organization invitations and member management are not implemented (memberships exist in the data model, and the seed adds a viewer to demonstrate roles).
+- Simulations stop when the API restarts. Sessions left running are marked `interrupted`, and active incidents persist and resume when monitoring restarts.
+- Single API process. Socket.IO has no Redis adapter yet, so horizontal scaling is a future phase.
+- UI testing is manual. Playwright is planned for Phase 11.
+
+## Roadmap
+
+Phase 1 (this release) is complete. Next comes **Phase 2: the ShopSphere distributed demo application**, a real multi-service app to monitor. The full plan is in [ROADMAP.md](ROADMAP.md).
+
+---
+
+Sentinel AI is a portfolio project. It runs entirely locally at no cost: no paid APIs, no cloud account and no GPU are required.

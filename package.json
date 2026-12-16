@@ -1,0 +1,48 @@
+{
+  "name": "sentinel-ai",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Sentinel AI: incident detection, root cause hints and approved simulated recovery",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.0",
+    "npm": ">=10"
+  },
+  "workspaces": [
+    "packages/shared",
+    "ml",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail --names api,web --prefix-colors cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm run dev --workspace backend",
+    "dev:web": "npm run dev --workspace frontend",
+    "build": "npm run build --workspace backend && npm run build --workspace frontend",
+    "start": "npm run start --workspace backend",
+    "test": "npm run test --workspace ml && npm run test --workspace backend && npm run test --workspace frontend",
+    "test:ml": "npm run test --workspace ml",
+    "test:api": "npm run test --workspace backend",
+    "test:web": "npm run test --workspace frontend",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "npm run typecheck --workspace packages/shared && npm run typecheck --workspace backend && npm run typecheck --workspace frontend",
+    "train": "npm run train --workspace ml --",
+    "seed": "npm run seed --workspace backend --",
+    "db:up": "docker compose up -d mongo",
+    "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

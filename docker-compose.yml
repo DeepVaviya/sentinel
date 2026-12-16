@@ -1,0 +1,21 @@
+# Optional local MongoDB for Sentinel AI development.
+# Skip this if MongoDB Community Server is already installed as a Windows service.
+#   npm run db:up    -> starts MongoDB on 127.0.0.1:27017 with a persistent volume
+#   npm run db:down  -> stops it (data is kept in the sentinel-mongo volume)
+services:
+  mongo:
+    image: mongo:8.0
+    container_name: sentinel-mongo
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:27017:27017'
+    volumes:
+      - sentinel-mongo:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  sentinel-mongo:
