@@ -1,0 +1,40 @@
+# ShopSphere data stores. Separate Compose project ("shopsphere") so it never touches Sentinel's
+# containers or volumes, or the unrelated MongoDB on 27017.
+#   npm run shop:db:up    -> start MongoDB (127.0.0.1:27019) and Redis (127.0.0.1:6380)
+#   npm run shop:db:down  -> stop them; data stays in the named volumes (never removed by these scripts)
+name: shopsphere
+
+services:
+  mongo:
+    image: mongo:8.0
+    container_name: shopsphere-mongo
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:27019:27017'
+    volumes:
+      - shopsphere-mongo:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: shopsphere-redis
+    restart: unless-stopped
+    # Append-only persistence; noeviction because BullMQ must never lose queued jobs.
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '127.0.0.1:6380:6379'
+    volumes:
+      - shopsphere-redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  shopsphere-mongo:
+  shopsphere-redis:

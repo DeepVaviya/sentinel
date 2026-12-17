@@ -25,12 +25,12 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
-    files: ['backend/**/*.ts', 'packages/**/*.ts'],
+    files: ['backend/**/*.ts', 'packages/**/*.ts', 'shopsphere/**/*.{ts,mjs}'],
     languageOptions: { globals: globals.node },
     rules: { '@typescript-eslint/no-namespace': 'off' },
   },
   {
-    files: ['frontend/**/*.{ts,tsx}'],
+    files: ['frontend/**/*.{ts,tsx}', 'shopsphere/frontend/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
     plugins: { 'react-hooks': reactHooks, 'react-refresh': reactRefresh },
     rules: {

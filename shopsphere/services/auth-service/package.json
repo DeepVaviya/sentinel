@@ -1,0 +1,32 @@
+{
+  "name": "@shopsphere/auth-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ShopSphere auth service: Accounts, sessions and roles",
+  "exports": {
+    ".": { "types": "./src/service.ts", "default": "./src/service.ts" },
+    "./models": { "types": "./src/models.ts", "default": "./src/models.ts" }
+  },
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/main.ts",
+    "build": "tsup",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@shopsphere/shared": "0.1.0",
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "ioredis": "^5.11.1",
+    "mongoose": "^9.13.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3"
+  }
+}

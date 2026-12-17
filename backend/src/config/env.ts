@@ -20,7 +20,7 @@ const schema = z.object({
   MONGODB_URI: z
     .string()
     .regex(/^mongodb(\+srv)?:\/\//, 'MONGODB_URI must start with mongodb:// or mongodb+srv://')
-    .default('mongodb://127.0.0.1:27017/sentinel'),
+    .default('mongodb://127.0.0.1:27018/sentinel'),
   CLIENT_ORIGIN: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters').optional(),
   SESSION_TTL_HOURS: z.coerce

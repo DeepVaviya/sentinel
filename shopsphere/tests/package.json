@@ -1,0 +1,35 @@
+{
+  "name": "@shopsphere/tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ShopSphere unit and integration tests (all services booted in-process against real MongoDB and Redis)",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@shopsphere/auth-service": "0.1.0",
+    "@shopsphere/cart-service": "0.1.0",
+    "@shopsphere/gateway": "0.1.0",
+    "@shopsphere/order-service": "0.1.0",
+    "@shopsphere/payment-service": "0.1.0",
+    "@shopsphere/product-service": "0.1.0",
+    "@shopsphere/shared": "0.1.0",
+    "@shopsphere/workers": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/supertest": "^7.2.1",
+    "bullmq": "^5.81.6",
+    "ioredis": "^5.11.1",
+    "mongoose": "^9.13.6",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2",
+    "bcryptjs": "^3.0.3",
+    "pino": "^10.4.0"
+  }
+}

@@ -3,7 +3,7 @@
 ## Runtime topology (development)
 
 ```
-Browser ──► Vite dev server :5173 ──proxy /api, /socket.io (ws)──► Express + Socket.IO :4000 ──► MongoDB :27017
+Browser ──► Vite dev server :5173 ──proxy /api, /socket.io (ws)──► Express + Socket.IO :4000 ──► MongoDB :27018 (Docker; the local MongoDB on 27017 is never used)
 ```
 
 The browser only talks to `:5173`, so the session cookie is first-party and same-origin. In production (`npm run build && NODE_ENV=production npm start`) Express serves `frontend/dist` itself on one port.
@@ -54,3 +54,15 @@ Approval is allowed from OPEN or INVESTIGATING. Approving from OPEN also records
 - REST via TanStack Query (`services/endpoints.ts`); org-wide socket events invalidate `incidents`, `overview` and `projects` queries.
 - `useProjectStream(projectId)` combines the snapshot and live events into a bounded buffer for charts, the lifecycle and the event feed.
 - On reconnect: re-subscribe → snapshot merge → invalidate REST queries.
+
+## ShopSphere (Phase 2)
+
+ShopSphere is a separate application in `shopsphere/` that Sentinel will monitor from Phase 3. It runs on:
+
+- storefront 5174
+- gateway 5000
+- services 5001–5005
+- workers 5006
+- Docker MongoDB 27019 and Redis 6380
+
+Its design is in [shopsphere/docs/architecture.md](../../shopsphere/docs/architecture.md). Sentinel and ShopSphere share no code, database, cookie or environment file. `npm run dev:all` only launches both side by side.

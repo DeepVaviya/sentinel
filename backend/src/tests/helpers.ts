@@ -14,7 +14,7 @@ import { Membership } from '../models/index.js';
 import type { Role } from '@sentinel/shared';
 
 export const API = '/api/v1';
-const MONGO_BASE = process.env.MONGODB_URI_TEST ?? 'mongodb://127.0.0.1:27017';
+const MONGO_BASE = process.env.MONGODB_URI_TEST ?? 'mongodb://127.0.0.1:27018';
 
 export interface TestContext {
   app: Express;

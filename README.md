@@ -4,13 +4,16 @@
 
 Sentinel AI watches application telemetry, classifies abnormal behaviour with a trained model, opens incidents with supporting evidence, recommends an investigation, and closes the loop only after an operator approves a recovery and live predictions confirm it worked.
 
-> **Status: v0.2 (Phase 1 of 12).** This is a working MERN foundation. All telemetry comes from a built-in simulator and is labelled **SIMULATED DATA** throughout the UI. Recovery resets only the simulator. Sentinel does not yet monitor real applications or change any real infrastructure. See [ROADMAP.md](ROADMAP.md).
+> **Status: v0.2 + Phase 2 of 12.** Sentinel is a working MERN foundation. Its telemetry still comes from a built-in simulator and is labelled **SIMULATED DATA** throughout the UI, and recovery resets only the simulator.
+>
+> Phase 2 adds **[ShopSphere](shopsphere/README.md)**, an independent multi-service e-commerce application (gateway, five services, BullMQ workers, MongoDB, Redis) that Sentinel will monitor from Phase 3. The two are not connected yet. See [ROADMAP.md](ROADMAP.md).
 
 ---
 
 ## Contents
 
 - [Problem and solution](#problem-and-solution)
+- [ShopSphere (Phase 2)](#shopsphere-phase-2)
 - [Features in v0.2](#features-in-v02)
 - [Architecture](#architecture)
 - [Technology stack](#technology-stack)
@@ -39,6 +42,27 @@ Sentinel AI does four things:
 2. **Explain.** Each incident records the triggering evidence samples, class probabilities, the model version, and before/during snapshots. It presents a recommended investigation. The prediction is shown as a _probable_ cause, never as a confirmed one.
 3. **Approve.** Recovery requires a human with the right role to approve it. The approval, the approver and an optional note are written to the incident timeline.
 4. **Verify.** The incident resolves only after **three consecutive healthy predictions**. A single abnormal sample resets the count.
+
+## ShopSphere (Phase 2)
+
+[ShopSphere](shopsphere/README.md) is the application Sentinel will monitor: a realistic storefront and admin dashboard. It runs on its own ports, databases and Docker containers, and shares nothing with Sentinel at runtime.
+
+| Process                                 | Port         | Role                                                                                    |
+| --------------------------------------- | ------------ | --------------------------------------------------------------------------------------- |
+| Storefront + admin                      | 5174         | React, Tailwind, Motion: shop, search, cart, wishlist, checkout, orders, account, admin |
+| Gateway                                 | 5000         | Sessions, CSRF, CORS, rate limits, routing                                              |
+| auth / product / cart / order / payment | 5001–5005    | One database each. Payments are **simulated** (no real money, cards or UPI)             |
+| Workers                                 | 5006         | BullMQ: confirmations, simulated emails, fulfilment, inventory reconciliation           |
+| MongoDB / Redis                         | 27019 / 6380 | Docker containers `shopsphere-mongo` and `shopsphere-redis` (localhost only)            |
+
+```powershell
+npm run shop:db:up   # ShopSphere MongoDB + Redis
+npm run shop:seed    # 108 products in INR, demo accounts, order history
+npm run shop:dev     # everything, labelled, in one terminal → http://localhost:5174
+npm run dev:all      # Sentinel and ShopSphere together
+```
+
+Every ShopSphere service already exposes `/health`, `/ready` and `/metrics`, and writes structured JSON logs with request and correlation IDs. This is the groundwork for the Phase 3 SDK. Details: [shopsphere/README.md](shopsphere/README.md), [architecture](shopsphere/docs/architecture.md), [API](shopsphere/docs/api.md), [environment](shopsphere/docs/environment.md).
 
 ## Features in v0.2
 
@@ -124,6 +148,8 @@ sentinel/
 ├─ ml/                       Classifier: src/ (generator + predict), training/, models/model.json,
 │                            tests/, notebooks/Sentinel-Training.ipynb
 ├─ docs/                     architecture/, api/, development/
+├─ shopsphere/               Phase 2 demo shop: frontend/, gateway/, services/*, workers/, shared/,
+│                            tests/, scripts/, docs/, docker-compose.yml (see shopsphere/README.md)
 ├─ legacy/v0.1/              The original single-page prototype, kept for reference (not wired in)
 ├─ docker-compose.yml        Optional local MongoDB with a persistent volume
 ├─ .env.example
@@ -157,11 +183,11 @@ Open **http://localhost:5173**. Register a new account, or sign in with the cred
 
 ## Environment variables
 
-All variables are documented in [.env.example](.env.example). The backend validates them at startup and exits with a clear message if one is invalid. Empty values count as unset.
+All Sentinel variables are documented in [.env.example](.env.example). ShopSphere has its own, separate file: [shopsphere/.env.example](shopsphere/.env.example) ([reference](shopsphere/docs/environment.md)). The backend validates them at startup and exits with a clear message if one is invalid. Empty values count as unset.
 
 | Variable                                     | Default                                       | Purpose                                                              |
 | -------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
-| `MONGODB_URI`                                | `mongodb://127.0.0.1:27017/sentinel`          | Local or Atlas (`mongodb+srv://…`) connection string                 |
+| `MONGODB_URI`                                | `mongodb://127.0.0.1:27018/sentinel`          | Local or Atlas (`mongodb+srv://…`) connection string                 |
 | `SESSION_SECRET`                             | random per process in dev                     | Signs CSRF tokens. **Required in production**, ≥ 32 characters       |
 | `PORT` / `HOST`                              | `4000` / `127.0.0.1`                          | API bind address                                                     |
 | `CLIENT_ORIGIN`                              | `http://localhost:5173,http://127.0.0.1:5173` | Allowed browser origins (CORS + WebSocket)                           |
@@ -173,7 +199,7 @@ All variables are documented in [.env.example](.env.example). The backend valida
 | `MODEL_PATH`                                 | `ml/models/model.json`                        | Model file loaded at startup                                         |
 | `LOG_LEVEL`                                  | `info`                                        | Pino log level                                                       |
 | `SEED_OWNER_EMAIL/PASSWORD`, `SEED_VIEWER_*` | generated                                     | Seed credentials                                                     |
-| `MONGODB_URI_TEST`                           | `mongodb://127.0.0.1:27017`                   | MongoDB server used by tests (a fresh random database per test file) |
+| `MONGODB_URI_TEST`                           | `mongodb://127.0.0.1:27018`                   | MongoDB server used by tests (a fresh random database per test file) |
 
 ## Database setup
 
@@ -182,12 +208,12 @@ Atlas isn't needed for local development. Choose one option:
 **A. MongoDB Community Server (Windows service)**
 
 1. Download the MSI from https://www.mongodb.com/try/download/community and choose _Install MongoD as a Service_.
-2. It listens on `127.0.0.1:27017`, which matches the default `MONGODB_URI`.
+2. It listens on `127.0.0.1:27017`. Set `MONGODB_URI=mongodb://127.0.0.1:27017/sentinel` in `.env` to use it. The defaults point at the Docker option (27018) so Sentinel never touches another MongoDB already running on 27017.
 
 **B. Docker**
 
 ```powershell
-npm run db:up     # mongo:8.0 on 127.0.0.1:27017 with the named volume sentinel-mongo
+npm run db:up     # mongo:8.0 on 127.0.0.1:27018 with the named volume sentinel-mongo
 npm run db:down   # stop it (data is kept)
 ```
 
@@ -199,20 +225,24 @@ Indexes (unique, partial and TTL) are created automatically when the API connect
 
 Run from the repository root.
 
-| Command                                    | What it does                                                                                   |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `npm install`                              | Installs all workspaces                                                                        |
-| `npm run dev`                              | Starts the API (tsx watch) and the web app (Vite) together                                     |
-| `npm run dev:api` / `npm run dev:web`      | Starts one side only                                                                           |
-| `npm run build`                            | Bundles the API (`backend/dist`) and builds the SPA (`frontend/dist`)                          |
-| `npm start`                                | Runs the built API. With `NODE_ENV=production` it also serves `frontend/dist` on the same port |
-| `npm run test`                             | ML tests (node:test), then API tests (Vitest + MongoDB), then frontend unit tests              |
-| `npm run lint` / `npm run lint:fix`        | ESLint across all workspaces                                                                   |
-| `npm run typecheck`                        | `tsc --noEmit` for shared, backend and frontend                                                |
-| `npm run format`                           | Prettier                                                                                       |
-| `npm run train`                            | Retrains the classifier and writes `ml/models/model.json`                                      |
-| `npm run seed` / `npm run seed -- --reset` | Creates (or recreates) the demo organization                                                   |
-| `npm run db:up` / `npm run db:down`        | Optional Docker MongoDB                                                                        |
+| Command                                               | What it does                                                                                   |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `npm install`                                         | Installs all workspaces                                                                        |
+| `npm run dev`                                         | Starts the API (tsx watch) and the web app (Vite) together                                     |
+| `npm run dev:api` / `npm run dev:web`                 | Starts one side only                                                                           |
+| `npm run build`                                       | Bundles the API (`backend/dist`) and builds the SPA (`frontend/dist`)                          |
+| `npm start`                                           | Runs the built API. With `NODE_ENV=production` it also serves `frontend/dist` on the same port |
+| `npm run test`                                        | ML tests (node:test), then API tests (Vitest + MongoDB), then frontend unit tests              |
+| `npm run lint` / `npm run lint:fix`                   | ESLint across all workspaces                                                                   |
+| `npm run typecheck`                                   | `tsc --noEmit` for shared, backend and frontend                                                |
+| `npm run format`                                      | Prettier                                                                                       |
+| `npm run train`                                       | Retrains the classifier and writes `ml/models/model.json`                                      |
+| `npm run seed` / `npm run seed -- --reset`            | Creates (or recreates) the demo organization                                                   |
+| `npm run db:up` / `npm run db:down`                   | Optional Docker MongoDB (127.0.0.1:27018; volumes are kept)                                    |
+| `npm run dev:all`                                     | Sentinel and ShopSphere together, one labelled terminal                                        |
+| `npm run shop:db:up` / `shop:db:down`                 | ShopSphere MongoDB (27019) and Redis (6380); volumes are kept                                  |
+| `npm run shop:seed` / `shop:dev`                      | Seed ShopSphere / run all ShopSphere processes                                                 |
+| `npm run shop:test` / `shop:build` / `shop:typecheck` | ShopSphere integration and unit tests / production bundles / type checks                       |
 
 ## Using the Simulation Laboratory
 
@@ -281,7 +311,7 @@ Socket.IO events (`/socket.io`, cookie-authenticated): client sends `project:sub
 ## Testing
 
 ```powershell
-npm run test        # requires MongoDB on 127.0.0.1:27017 (or MONGODB_URI_TEST)
+npm run test        # requires MongoDB on 127.0.0.1:27018 (or MONGODB_URI_TEST)
 npm run lint
 npm run typecheck
 npm run build
@@ -293,7 +323,7 @@ npm run build
 | `backend/src/tests` (43)        | Registration, login, logout, session expiry and replay, CSRF, protected endpoints, validation, project CRUD, organization isolation, role permissions, ML inference and unavailable model, the full simulation lifecycle, duplicate incident prevention (app + DB index), concurrent tab starts, recovery verification, filters/pagination, dashboard aggregation, WebSocket auth, origin check, tenant isolation, reconnect resync, exactly-once delivery, logout revocation, security headers, CORS |
 | `frontend/src/**/*.test.ts` (6) | Bounded chart buffers, formatting, role matrix                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-Each API test file uses its own randomly named database and drops it afterwards. UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
+Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (76 tests: 68 integration, 8 frontend unit); see [shopsphere/README.md](shopsphere/README.md#testing). UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
 
 ## Security model
 
@@ -306,7 +336,7 @@ Each API test file uses its own randomly named database and drops it afterwards.
 
 ## Current limitations
 
-- All telemetry is **simulated**. There is no SDK, OpenTelemetry or real-application ingestion yet.
+- All Sentinel telemetry is **simulated**. ShopSphere exists as a real application to monitor, but there is no SDK, OpenTelemetry or real-application ingestion yet (Phase 3).
 - Error rate is derived from simulated latency (timeouts above ~250 ms). The model doesn't use it.
 - The classifier is trained and evaluated on synthetic data from the same generator. It has no "unknown" class and handles single faults only.
 - Organization invitations and member management are not implemented (memberships exist in the data model, and the seed adds a viewer to demonstrate roles).
@@ -316,7 +346,7 @@ Each API test file uses its own randomly named database and drops it afterwards.
 
 ## Roadmap
 
-Phase 1 (this release) is complete. Next comes **Phase 2: the ShopSphere distributed demo application**, a real multi-service app to monitor. The full plan is in [ROADMAP.md](ROADMAP.md).
+Phases 1 and 2 are complete. Next comes **Phase 3: the Sentinel monitoring SDK**: telemetry ingestion with hashed API keys, a live mode, and service, API, database, cache/queue, error and request-journey views built from ShopSphere's real telemetry. The full plan is in [ROADMAP.md](ROADMAP.md).
 
 ---
 
