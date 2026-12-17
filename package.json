@@ -12,7 +12,13 @@
     "packages/shared",
     "ml",
     "backend",
-    "frontend"
+    "frontend",
+    "shopsphere/shared",
+    "shopsphere/services/*",
+    "shopsphere/gateway",
+    "shopsphere/workers",
+    "shopsphere/frontend",
+    "shopsphere/tests"
   ],
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names api,web --prefix-colors cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
@@ -32,7 +38,15 @@
     "train": "npm run train --workspace ml --",
     "seed": "npm run seed --workspace backend --",
     "db:up": "docker compose up -d mongo",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "dev:all": "node shopsphere/scripts/dev.mjs --with-sentinel",
+    "shop:dev": "node shopsphere/scripts/dev.mjs",
+    "shop:db:up": "docker compose -f shopsphere/docker-compose.yml up -d",
+    "shop:db:down": "docker compose -f shopsphere/docker-compose.yml down",
+    "shop:seed": "tsx shopsphere/scripts/seed.ts",
+    "shop:test": "npm run test --workspace @shopsphere/tests && npm run test --workspace @shopsphere/frontend",
+    "shop:build": "npm run build -w @shopsphere/auth-service -w @shopsphere/product-service -w @shopsphere/cart-service -w @shopsphere/order-service -w @shopsphere/payment-service -w @shopsphere/workers -w @shopsphere/gateway -w @shopsphere/frontend",
+    "shop:typecheck": "npm run typecheck -w @shopsphere/shared -w @shopsphere/auth-service -w @shopsphere/product-service -w @shopsphere/cart-service -w @shopsphere/order-service -w @shopsphere/payment-service -w @shopsphere/workers -w @shopsphere/gateway -w @shopsphere/frontend -w @shopsphere/tests"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -44,5 +58,10 @@
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0"
+  },
+  "overrides": {
+    "bullmq": {
+      "semver": "^7.8.6"
+    }
   }
 }

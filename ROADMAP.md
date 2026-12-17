@@ -20,14 +20,33 @@ Only features that are implemented and tested are marked done. Each phase introd
 - ⬜ Organization invitations and member management UI (moved to Phase 3)
 - ⬜ Playwright end-to-end tests (moved to Phase 11)
 
-## Phase 2: ShopSphere distributed demo application ⬜
+## Phase 2: ShopSphere distributed demo application ✅
 
-A real target to monitor, replacing the synthetic generator as the main data source.
+A real target to monitor, in `shopsphere/`, independent from Sentinel (own ports, databases, containers, env file).
 
-- Separate Express services: storefront API, checkout, order worker, MongoDB orders database, Redis cache
-- Synthetic traffic generator (local only, no customer data)
-- Controlled, reversible fault switches inside ShopSphere (slow query, CPU burn, cache TTL)
-- Docker Compose profile for the whole stack
+- ✅ React + Vite + Tailwind + Motion storefront (5174):
+  - shop pages: home, listing, search, categories, product details with recommendations
+  - customer pages: cart, wishlist, checkout, confirmation, order history and details, login and registration, profile with addresses and an inbox
+  - an admin dashboard
+- ✅ API gateway (5000): HttpOnly cookie sessions, CSRF, CORS allow-list, rate limits, routing table, aggregate readiness
+- ✅ Services with their own MongoDB databases:
+  - auth (5001)
+  - products (5002), with search, filters, sorting, pagination, inventory, reservations and similarity recommendations
+  - cart and wishlist (5003)
+  - orders (5004), with idempotent checkout, the lifecycle state machine and compensation
+  - **simulated** payments (5005): UPI, card and COD; success, decline, timeout, retry, refund and void
+- ✅ Redis caching with TTLs, version-key invalidation, `X-Cache` headers and fail-open behaviour
+- ✅ BullMQ workers (5006):
+  - jobs: order confirmation, simulated emails, fulfilment (ship and deliver), inventory reconciliation
+  - retries with backoff, failed-job tracking and admin retry, idempotent handlers, queue depth, graceful shutdown
+- ✅ No oversell or double deduction under concurrency, proven by tests. Duplicate orders are prevented by `Idempotency-Key` plus a unique index.
+- ✅ Monitoring preparation on every process:
+  - `/health`, `/ready` and `/metrics` (measured counters, latency quantiles, DB, cache, dependency, job and queue metrics)
+  - structured JSON logs with request and correlation IDs propagated across services and jobs, error classes and redaction
+- ✅ Reproducible seed (108 products in INR with credited Unsplash photos, demo accounts, 45 days of labelled history) and Docker Compose (MongoDB 27019, Redis 6380, named volumes)
+- ✅ 76 automated tests (68 integration against real MongoDB and Redis, 8 frontend unit tests)
+- ⬜ Synthetic traffic generator and reversible fault switches (moved to Phase 5, where controlled experiments need them)
+- ⬜ Playwright end-to-end tests (Phase 11)
 
 ## Phase 3: Sentinel monitoring SDK ⬜
 
@@ -44,6 +63,8 @@ A real target to monitor, replacing the synthetic generator as the main data sou
 - Replace simulated samples with ingested telemetry (the simulator stays available for demos)
 
 ## Phase 5: Dataset generation and controlled experiments ⬜
+
+- Synthetic ShopSphere traffic generator (local only) and reversible fault switches (slow query, CPU burn, cache TTL), moved from Phase 2
 
 - Recorded runs under different traffic levels and fault intensities
 - Train/test splits by entire run (no leakage); dataset versioning in `ml/datasets/`

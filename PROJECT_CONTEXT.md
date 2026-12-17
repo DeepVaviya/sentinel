@@ -2,7 +2,7 @@
 
 This file lets a developer or AI coding agent pick up Sentinel AI in a new session without re-reading the whole codebase. Keep it current when architecture, conventions or phase status change.
 
-_Last updated: 2026-12-17 · version 0.2.0 · Phase 1 complete._
+_Last updated: 2026-12-17 · Sentinel 0.2.0 + ShopSphere 0.1.0 · Phases 1 and 2 complete._
 
 ---
 
@@ -20,18 +20,42 @@ A working MERN foundation where **all telemetry is simulated** and labelled as s
 
 v0.1 (the original prototype: a single React page polling `/api/sample/:id`, with client-side lifecycle) is archived in `legacy/v0.1/`. All of its behaviour was carried forward: the same generator, weights, three-prediction rules and playbook text.
 
+### Phase 2: ShopSphere (`shopsphere/`)
+
+An independent e-commerce application that Sentinel will monitor. It does not import Sentinel code, and Sentinel does not import it. Read `shopsphere/README.md` and `shopsphere/docs/architecture.md` before changing it.
+
+- **Processes and ports.**
+  - Storefront 5174 (Vite proxy `/api` → gateway)
+  - Gateway 5000
+  - auth 5001, product 5002, cart 5003, order 5004, payment 5005
+  - workers 5006
+  - Docker MongoDB 27019 and Redis 6380
+- **Databases.** Each service owns one: `<SHOP_DB_PREFIX>_auth`, `_products`, `_carts`, `_orders`, `_payments`, `_notifications`. Cross-service data moves only over internal HTTP with `X-Internal-Token`.
+- **Shared package.** `@shopsphere/shared`: `.` is browser-safe (constants, Zod schemas, DTOs, money); `./server` is the infrastructure every service is built from (`createServiceBase`, `createServiceApp`, `ServiceClient`, `MongoHandle`, `Cache`, queues, `Metrics`, logger, context).
+- **Invariants to keep.**
+  - Prices and totals come only from the server.
+  - Checkout requires `Idempotency-Key`.
+  - Every status change goes through `ORDER_TRANSITIONS`.
+  - Stock changes are conditional atomic updates.
+  - Reservations, payments and jobs are idempotent on deterministic IDs.
+  - Payments are simulated and never accept card or UPI data.
+  - Logs are redacted.
+  - Metrics are measured, never generated.
+- **Ports.** Sentinel's MongoDB is Docker on **27018**. The MongoDB on 27017 is unrelated and must never be touched.
+
 ## 3. Repository layout
 
-| Path                 | Role                                                                                                                                                                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `package.json`       | npm workspaces root (`packages/shared`, `ml`, `backend`, `frontend`) and all root scripts                                                                                                   |
-| `frontend/`          | `@sentinel/frontend`: React 19 + Vite 8 + Tailwind 4 SPA                                                                                                                                    |
-| `backend/`           | `@sentinel/backend`: Express 5 + Socket.IO + Mongoose API                                                                                                                                   |
-| `packages/shared/`   | `@sentinel/shared`: TS source consumed directly (no build step): constants, roles/permissions, scenarios, lifecycle enums, DTO types, socket event types, Zod schemas                       |
-| `ml/`                | `@sentinel/ml`: plain-JS classifier (`src/telemetry.js` unchanged from v0.1), `model-utils.js` (version hash, validation), `training/train.js`, `models/model.json`, `tests/`, `notebooks/` |
-| `docs/`              | architecture, API reference, development docs and the manual UI test plan                                                                                                                   |
-| `legacy/v0.1/`       | Original prototype files, for reference only (imports are no longer valid)                                                                                                                  |
-| `docker-compose.yml` | Optional MongoDB 8 with a named volume                                                                                                                                                      |
+| Path                 | Role                                                                                                                                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package.json`       | npm workspaces root (`packages/shared`, `ml`, `backend`, `frontend`) and all root scripts                                                                                                                |
+| `frontend/`          | `@sentinel/frontend`: React 19 + Vite 8 + Tailwind 4 SPA                                                                                                                                                 |
+| `backend/`           | `@sentinel/backend`: Express 5 + Socket.IO + Mongoose API                                                                                                                                                |
+| `packages/shared/`   | `@sentinel/shared`: TS source consumed directly (no build step): constants, roles/permissions, scenarios, lifecycle enums, DTO types, socket event types, Zod schemas                                    |
+| `ml/`                | `@sentinel/ml`: plain-JS classifier (`src/telemetry.js` unchanged from v0.1), `model-utils.js` (version hash, validation), `training/train.js`, `models/model.json`, `tests/`, `notebooks/`              |
+| `docs/`              | architecture, API reference, development docs and the manual UI test plan                                                                                                                                |
+| `legacy/v0.1/`       | Original prototype files, for reference only (imports are no longer valid)                                                                                                                               |
+| `docker-compose.yml` | Optional MongoDB 8 (127.0.0.1:27018) with a named volume                                                                                                                                                 |
+| `shopsphere/`        | Phase 2 demo shop: `frontend/`, `gateway/`, `services/{auth,product,cart,order,payment}-service/`, `workers/`, `shared/`, `tests/`, `scripts/`, `docs/`, its own `docker-compose.yml` and `.env.example` |
 
 The user asked for **separate frontend and backend folders** at the top level (instead of `apps/web` and `apps/api`). Keep it that way.
 
@@ -125,12 +149,22 @@ Prefix `/api/v1`. Envelope `{ data }` / `{ error: { code, message, details, requ
 
 ## 12. Commands
 
-`npm run dev | dev:api | dev:web | build | start | test | lint | typecheck | train | seed [-- --reset] | db:up | db:down`. Tests need MongoDB on `127.0.0.1:27017` (or `MONGODB_URI_TEST`).
+Sentinel: `npm run dev | dev:api | dev:web | build | start | test | lint | typecheck | train | seed [-- --reset] | db:up | db:down`. Tests need MongoDB on `127.0.0.1:27018` (or `MONGODB_URI_TEST`).
+
+ShopSphere: `npm run shop:db:up | shop:db:down | shop:seed [-- --reset] | shop:dev | shop:test | shop:build | shop:typecheck`, and `npm run dev:all` for both apps. `shop:test` needs `shop:db:up`.
 
 ## 13. Known limitations
 
 See README › Current limitations: simulated data only, derived error rate, synthetic-only model evaluation, no invitations UI, simulations stop on restart, a single process without a Socket.IO Redis adapter, and manual UI testing.
 
-## 14. Next phase (Phase 2: ShopSphere)
+## 14. Next phase (Phase 3: Sentinel monitoring SDK)
 
-Build a separate, local, multi-service demo shop (storefront API, checkout, order worker, MongoDB, Redis) with traffic generation and reversible fault switches. Keep it in its own folder (for example `demo/shopsphere/`) with its own Compose profile. Don't change the Sentinel data contract yet. Phase 3 adds the SDK and ingestion that connect the two. See `ROADMAP.md`.
+Phase 3 connects ShopSphere to Sentinel:
+
+- `@sentinel-ai/sdk` in `packages/monitoring-sdk`
+- a telemetry ingestion API in the Sentinel backend, with API keys stored only as hashes
+- a Live mode beside Simulation mode
+- new pages: Services, API Performance, Database, Cache & Queues, Error Explorer, SDK Integrations, Request Journey
+- rule-based live incidents
+
+SDK secrets must never reach a frontend bundle, browser env, console log or Git. ShopSphere's `/metrics`, access-log fields and correlation-ID propagation are the integration points. Preserve existing env files, Docker containers and volumes. See `ROADMAP.md`.

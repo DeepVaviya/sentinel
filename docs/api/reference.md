@@ -1,5 +1,7 @@
 # API reference (v1)
 
+> This is the Sentinel API. ShopSphere (Phase 2) has its own API behind its gateway on port 5000: see [shopsphere/docs/api.md](../../shopsphere/docs/api.md).
+
 Base URL: `/api/v1`. JSON only. Cookies: `sentinel_session` (HttpOnly) and `sentinel_csrf` (readable).
 
 **Every POST/PATCH/DELETE must send `X-CSRF-Token: <value of sentinel_csrf cookie>`.** Get one with `GET /auth/csrf`.

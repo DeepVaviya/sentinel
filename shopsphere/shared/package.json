@@ -1,0 +1,34 @@
+{
+  "name": "@shopsphere/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ShopSphere constants, schemas and types (browser-safe) plus server infrastructure (./server)",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./server": {
+      "types": "./src/server/index.ts",
+      "default": "./src/server/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "bullmq": "^5.81.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "ioredis": "^5.11.1",
+    "mongoose": "^9.13.6",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
+    "typescript": "~6.0.3"
+  }
+}

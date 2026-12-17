@@ -1,0 +1,72 @@
+import type { Redis } from 'ioredis';
+import { SERVICE_NAMES, SHOP_VERSION, type ServiceKey } from '../index.js';
+import { timedCheck, type ReadinessCheck } from './app.js';
+import { databaseName, type ShopConfig } from './config.js';
+import { createLogger, type Logger } from './logger.js';
+import { Metrics } from './metrics.js';
+import { MongoHandle } from './mongo.js';
+import { Cache, createRedisClient } from './redis.js';
+import { ServiceClient } from './service-client.js';
+
+export interface ServiceBase {
+  name: string;
+  version: string;
+  config: ShopConfig;
+  logger: Logger;
+  metrics: Metrics;
+  mongo: MongoHandle;
+  redis: Redis;
+  cache: Cache;
+  internalToken: string;
+  client: (target: Exclude<ServiceKey, 'gateway'>, timeoutMs?: number) => ServiceClient;
+  readiness: (opts?: { redisRequired?: boolean }) => Promise<Record<string, ReadinessCheck>>;
+  close: () => Promise<void>;
+}
+
+/** The pieces every ShopSphere service builds the same way: identity, logs, metrics, its own database, Redis. */
+export function createServiceBase(
+  config: ShopConfig,
+  key: Exclude<ServiceKey, 'gateway'>,
+  opts: { logger?: Logger; db: string },
+): ServiceBase {
+  const name = SERVICE_NAMES[key];
+  const logger =
+    opts.logger ?? createLogger({ service: name, version: SHOP_VERSION, level: config.log.level, pretty: config.log.pretty });
+  const metrics = new Metrics(name, SHOP_VERSION);
+  if (!config.internalToken) throw new Error('SHOP_INTERNAL_TOKEN is required');
+  const internalToken = config.internalToken;
+  const mongo = new MongoHandle({
+    uri: config.mongo.uri,
+    dbName: databaseName(config, opts.db),
+    logger,
+    metrics,
+    slowMs: config.slowDbMs,
+  });
+  const redis = createRedisClient(config.redis.url, logger, name);
+  const cache = new Cache(redis, { prefix: `${config.redis.prefix}:${key}`, metrics, logger });
+
+  return {
+    name,
+    version: SHOP_VERSION,
+    config,
+    logger,
+    metrics,
+    mongo,
+    redis,
+    cache,
+    internalToken,
+    client: (target, timeoutMs) =>
+      new ServiceClient({ target, baseUrl: config.urls[target], internalToken, metrics, logger, timeoutMs }),
+    readiness: async ({ redisRequired = false } = {}) => {
+      const [db, r] = await Promise.all([timedCheck(() => mongo.ping()), timedCheck(() => redis.ping())]);
+      // Services that only cache keep serving (from MongoDB) while Redis is down.
+      const redisCheck = redisRequired || r.ok ? r : { ...r, ok: true, detail: `degraded, cache bypassed: ${r.detail}` };
+      return { mongodb: db, redis: redisCheck };
+    },
+    close: async () => {
+      await mongo.close();
+      redis.disconnect();
+      metrics.stop();
+    },
+  };
+}
