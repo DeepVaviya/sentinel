@@ -6,7 +6,7 @@ ShopSphere is an independent storefront for considered everyday goods: audio, ho
 
 > **Demo application.** Products and brands are fictional and prices are in INR. **Every payment is simulated**: no payment provider is integrated, no card numbers, UPI IDs or PINs are collected, and no money moves. Emails are simulated too and delivered to an in-app inbox. Seeded order history is labelled `source: "seed"`; new orders come from real checkouts.
 >
-> ShopSphere is **not yet connected to Sentinel**. Phase 2 makes every service observable (health, readiness, structured logs, metrics endpoints). Phase 3 adds the Sentinel SDK that ships this telemetry to Sentinel.
+> **Phase 3: connected to Sentinel (opt-in).** Every ShopSphere process runs `@sentinel-ai/sdk` when `SENTINEL_ENABLED=true` in `shopsphere/.env`: the gateway, auth, product, cart, order, payment and workers. With monitoring off, or Sentinel stopped, ShopSphere behaves exactly as before. See [Sentinel monitoring](#sentinel-monitoring-phase-3).
 
 ---
 
@@ -25,7 +25,7 @@ ShopSphere is an independent storefront for considered everyday goods: audio, ho
 - [Testing](#testing)
 - [Security](#security)
 - [Limitations](#limitations)
-- [Phase 3: monitoring plan](#phase-3-monitoring-plan)
+- [Sentinel monitoring (Phase 3)](#sentinel-monitoring-phase-3)
 
 Detailed references: [docs/architecture.md](docs/architecture.md) · [docs/api.md](docs/api.md) · [docs/environment.md](docs/environment.md)
 
@@ -255,17 +255,34 @@ The storefront has unit tests for formatting, query building and the post-login 
 - No Playwright end-to-end tests yet; UI testing is manual.
 - Single instance of each service. There is no service discovery or horizontal scaling.
 
-## Phase 3: monitoring plan
+## Sentinel monitoring (Phase 3)
 
-Phase 3 connects ShopSphere to Sentinel without changing ShopSphere's behaviour:
+ShopSphere services register with Sentinel under these names: `shopsphere-gateway`, `shopsphere-auth-service`, `shopsphere-product-service`, `shopsphere-cart-service`, `shopsphere-order-service`, `shopsphere-payment-service` and `shopsphere-workers`. Each one sends heartbeats and telemetry.
 
-1. **`@sentinel-ai/sdk`** (`packages/monitoring-sdk`): Express middleware and a Node client. Each ShopSphere service will hand the SDK what it already measures:
-   - request timings, routes, statuses and error classes
-   - DB and cache measurements
-   - dependency timings
-   - job durations and queue depth
-2. **Ingestion API** in the Sentinel backend, authenticated by per-project API keys. Only hashes are stored, and keys stay on the server side of ShopSphere, never in the storefront bundle.
-3. **Live mode** in Sentinel beside the existing simulation mode, with new pages: Services, API Performance, Database, Cache & Queues, Error Explorer, SDK Integrations and Request Journey. The Request Journey is built from the correlation IDs ShopSphere already propagates.
-4. **Rule-based live incidents** from real ShopSphere telemetry (for example error-rate or p95 thresholds, queue backlog, dependency unavailability).
+| Source | What Sentinel receives |
+|---|---|
+| `createServiceApp` | requests: route label, status, duration, aborted, correlation ids. `/health`, `/ready` and `/metrics` are excluded |
+| `MongoHandle.record` and the Mongoose connection | collection, operation, duration, errors, slow ops, connection state, pool size. **No documents or filters** |
+| `Cache.track` and ioredis | hits, misses, command timings, errors, connection state. **No keys or values** |
+| Workers | job duration, completed, failed and retried; queue depth and oldest waiting job. **No job data** (only the correlation ids under `meta`) |
+| Process | CPU, memory, event-loop delay, uptime |
 
-The integration points are already in place: the `/metrics` snapshots, the access-log fields, `x-correlation-id` and `x-parent-request-id` propagation, and the `/health` and `/ready` probes.
+Journeys: the storefront sends a random `X-Correlation-Id` with every API call. The gateway and services pass it on with `x-parent-request-id`, and `enqueue` adds it to job metadata. Sentinel's **Request Journey** page shows the whole chain.
+
+**Setup** (from the repository root):
+
+```powershell
+npm run db:up; npm run shop:db:up
+npm run monitor:setup -- --email <your Sentinel login email>
+npm run dev:all
+npm run monitor:verify
+```
+
+- `monitor:setup` fills only **empty** `SENTINEL_*` values in `shopsphere/.env`, and creates the file from `.env.example` if it doesn't exist. It prints the key masked.
+- `shop:dev` prints `Sentinel monitoring ON` or `OFF`, never the key.
+- **Turn monitoring off:** set `SENTINEL_ENABLED=false` and restart.
+- **Invalid config:** each service logs one warning and runs unmonitored.
+
+Resilience: if Sentinel is down or slow, the SDK's buffer is bounded (5000 events per process). Extra events are dropped and counted, and requests are never delayed by sending.
+
+Full reference: [../docs/live-monitoring.md](../docs/live-monitoring.md).

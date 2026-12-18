@@ -2,7 +2,7 @@
 
 This file lets a developer or AI coding agent pick up Sentinel AI in a new session without re-reading the whole codebase. Keep it current when architecture, conventions or phase status change.
 
-_Last updated: 2026-12-17 · Sentinel 0.2.0 + ShopSphere 0.1.0 · Phases 1 and 2 complete._
+_Last updated: 2026-12-17 · Sentinel 0.2.0 + ShopSphere 0.1.0 + SDK 0.3.0 · Phases 1 and 2 complete, Phase 3 complete._
 
 ---
 
@@ -43,6 +43,23 @@ An independent e-commerce application that Sentinel will monitor. It does not im
   - Metrics are measured, never generated.
 - **Ports.** Sentinel's MongoDB is Docker on **27018**. The MongoDB on 27017 is unrelated and must never be touched.
 
+### Phase 3: live monitoring (`packages/monitoring-sdk`, `backend/src/services/live`, `frontend/src/pages/live`)
+
+Read `docs/live-monitoring.md` and `packages/monitoring-sdk/README.md` first.
+
+- **SDK** `@sentinel-ai/sdk`: a private workspace, built with tsup to ESM + CJS. It aggregates in memory and sends batches; recording calls are O(1) and never throw. The wire format is `telemetryBatchSchema` (schema v1) in `packages/shared/src/telemetry.ts`. The histogram constants are duplicated in the SDK and shared, and a test asserts they are equal.
+- **Ingestion** (`backend/src/routes/telemetry.ts`):
+  - Mounted before session/CSRF. Auth uses an ingestion key (`Bearer snt_…` plus `X-Sentinel-Project`).
+  - Keys are looked up by prefix and compared by sha256, with a 30 s cache.
+  - Batches are de-duplicated by `TelemetryBatch` (project, batchId). Rollups are written via `bulkWrite` upserts.
+- **Live collections:** `ingestionkeys`, `monitoredservices`, `metricrollups` (10s: 24 h TTL; 1m: 7 d), `telemetryerrors` (14 d), `requestspans` (24 h), `telemetrybatches` (24 h), and `liveincidents` (no TTL; partial unique on open dedupeKey).
+- **LiveMonitor** (`services/live/monitor.ts`): rule-based status and incidents, with thresholds from `LIVE_*` env. The clock and thresholds are injectable for tests. **Never** route real telemetry through the synthetic ML model, and never add automatic recovery for live incidents.
+- **UI:** the sidebar has separate "Live monitoring" and "Simulation" groups, and the top bar shows `DataSourceIndicator`. Live pages read `/api/v1/monitoring/*` only. Never show a simulated value on a live page, or the reverse.
+- **ShopSphere:**
+  - `shopsphere/shared/src/server/monitoring.ts` creates the client from `SENTINEL_*`, or returns null and warns, so ShopSphere runs unchanged without Sentinel.
+  - Hooks live in `MongoHandle.record`, `Cache.track`, `createServiceApp`, `Base`, the workers and `enqueue` (`parentRequestId`).
+- **Secrets:** `SENTINEL_API_KEY` lives only in `shopsphere/.env`, which is git-ignored. It must never be in a `VITE_*` variable, a log or a bundle.
+
 ## 3. Repository layout
 
 | Path                 | Role                                                                                                                                                                                                     |
@@ -50,6 +67,8 @@ An independent e-commerce application that Sentinel will monitor. It does not im
 | `package.json`       | npm workspaces root (`packages/shared`, `ml`, `backend`, `frontend`) and all root scripts                                                                                                                |
 | `frontend/`          | `@sentinel/frontend`: React 19 + Vite 8 + Tailwind 4 SPA                                                                                                                                                 |
 | `backend/`           | `@sentinel/backend`: Express 5 + Socket.IO + Mongoose API                                                                                                                                                |
+| `packages/monitoring-sdk/` | `@sentinel-ai/sdk` (Phase 3): `src/{core,collectors,middleware,integrations,transport,metrics,config,types,utils}`, `tests/`, `examples/` |
+| `scripts/benchmark/` | SDK overhead and resilience benchmark (`npm run benchmark:sdk`) |
 | `packages/shared/`   | `@sentinel/shared`: TS source consumed directly (no build step): constants, roles/permissions, scenarios, lifecycle enums, DTO types, socket event types, Zod schemas                                    |
 | `ml/`                | `@sentinel/ml`: plain-JS classifier (`src/telemetry.js` unchanged from v0.1), `model-utils.js` (version hash, validation), `training/train.js`, `models/model.json`, `tests/`, `notebooks/`              |
 | `docs/`              | architecture, API reference, development docs and the manual UI test plan                                                                                                                                |
@@ -101,6 +120,8 @@ Incident statuses: `open → investigating → recovery_approved → verifying �
 | incident:acknowledge, simulation:control, recovery:approve | developer    |
 | project:create, project:update                             | admin        |
 | project:delete                                             | owner        |
+| integration:read (list ingestion keys, SDK Integrations)   | developer    |
+| integration:manage (create / revoke / rotate keys)         | admin        |
 
 The server checks permissions with `requirePermission()` (`backend/src/middleware/auth.ts`). The UI uses `useCan()` only as a hint.
 
@@ -153,18 +174,14 @@ Sentinel: `npm run dev | dev:api | dev:web | build | start | test | lint | typec
 
 ShopSphere: `npm run shop:db:up | shop:db:down | shop:seed [-- --reset] | shop:dev | shop:test | shop:build | shop:typecheck`, and `npm run dev:all` for both apps. `shop:test` needs `shop:db:up`.
 
+Phase 3: `npm run sdk:build | sdk:test | sdk:typecheck | benchmark:sdk | monitor:setup -- --email <login> | monitor:verify`.
+
 ## 13. Known limitations
 
 See README › Current limitations: simulated data only, derived error rate, synthetic-only model evaluation, no invitations UI, simulations stop on restart, a single process without a Socket.IO Redis adapter, and manual UI testing.
 
-## 14. Next phase (Phase 3: Sentinel monitoring SDK)
+## 14. Next phase (Phase 4: OpenTelemetry and real application monitoring)
 
-Phase 3 connects ShopSphere to Sentinel:
-
-- `@sentinel-ai/sdk` in `packages/monitoring-sdk`
-- a telemetry ingestion API in the Sentinel backend, with API keys stored only as hashes
-- a Live mode beside Simulation mode
-- new pages: Services, API Performance, Database, Cache & Queues, Error Explorer, SDK Integrations, Request Journey
-- rule-based live incidents
-
-SDK secrets must never reach a frontend bundle, browser env, console log or Git. ShopSphere's `/metrics`, access-log fields and correlation-ID propagation are the integration points. Preserve existing env files, Docker containers and volumes. See `ROADMAP.md`.
+- OpenTelemetry traces and metrics from ShopSphere, plus Log Explorer and Distributed Traces pages.
+- The Phase 3 span model is the starting point: `correlationId`, `requestId`, `parentRequestId`, kind, name and duration. So is the context module (`packages/monitoring-sdk/src/core/context.ts`); an OTel bridge can map these to trace and span ids.
+- Keep the Phase 3 rules: live data never mixes with simulation, there is no ML diagnosis of real telemetry until a model is trained and evaluated on real data (Phases 5–7), and there is no automatic recovery (Phase 9).

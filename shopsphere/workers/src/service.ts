@@ -154,7 +154,8 @@ export function createWorkersService(config: ShopConfig, opts: { logger?: Logger
   /** Runs a job inside an async context carrying its correlation id, and measures it. */
   function instrumented<Q extends QueueName>(queue: Q): Processor<JobDataMap[Q]> {
     return async (job) => {
-      const ctx = newContext({ correlationId: job.data.correlationId });
+      const ctx = newContext({ correlationId: job.data.correlationId, parentRequestId: job.data.parentRequestId });
+      const journey = { correlationId: ctx.correlationId, requestId: ctx.requestId, parentRequestId: ctx.parentRequestId };
       return runWithContext(ctx, async () => {
         const start = performance.now();
         if (job.attemptsMade > 0) metrics.inc('job_retries_total', { queue });
@@ -162,6 +163,7 @@ export function createWorkersService(config: ShopConfig, opts: { logger?: Logger
           const result = await processors[queue](job as never);
           const ms = performance.now() - start;
           metrics.observe('job_duration_ms', { queue, outcome: 'completed' }, ms);
+          metrics.sentinel?.recordJob(queue, ms, 'completed', job.attemptsMade + 1, journey);
           metrics.inc('jobs_total', { queue, outcome: 'completed' });
           logger.info(
             {
@@ -183,6 +185,13 @@ export function createWorkersService(config: ShopConfig, opts: { logger?: Logger
           const maxAttempts = job.opts.attempts ?? 1;
           const final = job.attemptsMade + 1 >= maxAttempts;
           metrics.observe('job_duration_ms', { queue, outcome: 'failed' }, ms);
+          metrics.sentinel?.recordJob(queue, ms, 'failed', job.attemptsMade + 1, journey);
+          metrics.sentinel?.log(final ? 'error' : 'warn', final ? `${queue} job failed permanently` : `${queue} job failed; will retry`, {
+            queue,
+            attempt: job.attemptsMade + 1,
+            maxAttempts,
+            errorClass: e ? classifyError(e.status, e.code) : 'internal',
+          });
           metrics.inc('jobs_total', { queue, outcome: final ? 'failed' : 'retrying' });
           logger[final ? 'error' : 'warn'](
             {
@@ -214,6 +223,23 @@ export function createWorkersService(config: ShopConfig, opts: { logger?: Logger
       try {
         const c = await counts(q);
         for (const s of QUEUE_STATES) metrics.setGauge('queue_depth', { queue: q, state: s }, c[s]);
+        if (metrics.sentinel) {
+          // Age of the oldest waiting job: one extra cheap call, only when something is waiting.
+          let oldest: number | null = null;
+          if (c.waiting > 0) {
+            const [job] = await queues[q].getJobs(['waiting'], 0, 0, true);
+            if (job?.timestamp) oldest = Math.max(0, Date.now() - job.timestamp);
+          }
+          metrics.sentinel.recordQueueSnapshot({
+            name: q,
+            waiting: c.waiting + c.prioritized,
+            active: c.active,
+            delayed: c.delayed,
+            failed: c.failed,
+            completed: c.completed,
+            oldestWaitingAgeMs: oldest,
+          });
+        }
       } catch (err) {
         logger.debug({ err: (err as Error).message, queue: q }, 'Queue depth sample failed');
       }

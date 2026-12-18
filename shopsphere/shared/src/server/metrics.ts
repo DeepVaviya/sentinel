@@ -1,4 +1,5 @@
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
+import type { SentinelClient } from '@sentinel-ai/sdk';
 import { round1 } from './context.js';
 
 export type Labels = Record<string, string | number>;
@@ -43,6 +44,8 @@ function keyOf(name: string, labels: Labels) {
  */
 export class Metrics {
   readonly startedAt = new Date();
+  /** Sentinel SDK client when live monitoring is enabled (Phase 3); null otherwise. */
+  sentinel: SentinelClient | null = null;
   private counters = new Map<string, { name: string; labels: Labels; value: number }>();
   private summaries = new Map<string, { name: string; labels: Labels; s: Summary }>();
   private gauges = new Map<string, { name: string; labels: Labels; value: number; updatedAt: string }>();

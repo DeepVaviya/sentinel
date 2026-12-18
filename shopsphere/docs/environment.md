@@ -39,4 +39,20 @@ Every variable is validated at startup with Zod. An invalid value stops the proc
 | `SHOP_TEST_MONGO_URI` / `SHOP_TEST_REDIS_URL` | `:27019` / `:6380`                            | Servers used by `npm run shop:test`. Tests create and drop their own `sstest_*` databases and keys                    |
 | `SHOP_GATEWAY_PROXY_TARGET`                   | `http://127.0.0.1:5000`                       | Storefront dev-server proxy target                                                                                    |
 
+### Sentinel monitoring (Phase 3, server-side only)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SENTINEL_ENABLED` | `false` | `true` turns the SDK on in every ShopSphere process |
+| `SENTINEL_ENDPOINT` | `http://127.0.0.1:4000` | Sentinel API base URL |
+| `SENTINEL_PROJECT_ID` | empty | Sentinel project id (24 hex characters) |
+| `SENTINEL_API_KEY` | empty | Ingestion key `snt_…`. **Secret**: never commit it, log it or expose it to the storefront. Written by `npm run monitor:setup` |
+| `SENTINEL_ENVIRONMENT` | `development` | `development`, `staging`, `production` or `test` |
+| `SENTINEL_FLUSH_INTERVAL_MS` | `10000` | How often batches are sent |
+| `SENTINEL_SYSTEM_INTERVAL_MS` | `5000` | Process metric sampling interval |
+| `SENTINEL_HEARTBEAT_INTERVAL_MS` | `15000` | Heartbeat interval. Sentinel marks a service OFFLINE after 45 s of silence (Sentinel's `LIVE_OFFLINE_AFTER_MS`) |
+| `SENTINEL_SPAN_SAMPLE_RATE` | `1` | Fraction of requests recorded as journey spans (0–1) |
+
+If monitoring is enabled but the config is incomplete or invalid, each process logs a warning and runs without monitoring.
+
 The storefront bundle contains **no** environment secrets. It only calls `/api` on its own origin.

@@ -3,7 +3,9 @@
   "compilerOptions": {
     "lib": ["ES2023"],
     "types": ["node"],
-    "noEmit": true
+    "noEmit": true,
+    // Tests use the SDK from source (no build step needed).
+    "paths": { "@sentinel-ai/sdk": ["../packages/monitoring-sdk/src/index.ts"] }
   },
   "include": ["src", "tsup.config.ts", "vitest.config.ts"]
 }

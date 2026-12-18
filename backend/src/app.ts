@@ -11,6 +11,7 @@ import { FRONTEND_DIST } from './config/paths.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
 import { createApiRouter } from './routes/index.js';
+import { createTelemetryRouter } from './routes/telemetry.js';
 import type { Services } from './services/container.js';
 
 export function isAllowedOrigin(origin: string | undefined): boolean {
@@ -67,6 +68,8 @@ export function createApp(services: Services): Express {
       exposedHeaders: ['X-Request-Id'],
     }),
   );
+  // SDK ingestion (API-key auth, own body limit, gzip): mounted before the browser JSON parser and CSRF.
+  app.use('/api/v1/telemetry', createTelemetryRouter(services));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 

@@ -5,6 +5,8 @@ import { parseRedisUrl } from './redis.js';
 
 export interface BaseJob {
   correlationId?: string;
+  /** Request that enqueued the job (request journey). Ids only, never payload. */
+  parentRequestId?: string;
 }
 export interface OrderConfirmationJob extends BaseJob {
   orderId: string;
@@ -78,8 +80,10 @@ export async function enqueue<Q extends QueueName>(
   data: JobDataMap[Q],
   opts: { delay?: number; timeoutMs?: number } = {},
 ): Promise<void> {
-  const correlationId = data.correlationId ?? currentContext()?.correlationId;
-  const add = queues[queue].add(queue, { ...data, correlationId }, { jobId, delay: opts.delay });
+  const ctx = currentContext();
+  const correlationId = data.correlationId ?? ctx?.correlationId;
+  const parentRequestId = data.parentRequestId ?? ctx?.requestId;
+  const add = queues[queue].add(queue, { ...data, correlationId, parentRequestId }, { jobId, delay: opts.delay });
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([

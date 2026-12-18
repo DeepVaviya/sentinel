@@ -1,6 +1,19 @@
 import { Types } from 'mongoose';
 import type { ProjectCreateInput, ProjectDTO, ProjectUpdateInput } from '@sentinel/shared';
-import { Incident, IncidentEvent, MetricSample, Project, SimulationSession } from '../models/index.js';
+import {
+  Incident,
+  IncidentEvent,
+  IngestionKey,
+  LiveIncident,
+  MetricRollup,
+  MetricSample,
+  MonitoredService,
+  Project,
+  RequestSpan,
+  SimulationSession,
+  TelemetryBatch,
+  TelemetryError,
+} from '../models/index.js';
 import { conflict, notFound } from '../utils/http-error.js';
 import { slugify } from '../utils/slug.js';
 import { toProjectDTO } from './mappers.js';
@@ -93,6 +106,14 @@ export class ProjectService {
       IncidentEvent.deleteMany({ project: project._id }),
       Incident.deleteMany({ project: project._id }),
       SimulationSession.deleteMany({ project: project._id }),
+      // Phase 3 live monitoring data and keys
+      IngestionKey.deleteMany({ project: project._id }),
+      MonitoredService.deleteMany({ project: project._id }),
+      MetricRollup.deleteMany({ project: project._id }),
+      TelemetryError.deleteMany({ project: project._id }),
+      RequestSpan.deleteMany({ project: project._id }),
+      TelemetryBatch.deleteMany({ project: project._id }),
+      LiveIncident.deleteMany({ project: project._id }),
     ]);
     await project.deleteOne();
   }

@@ -15,6 +15,7 @@ import {
   classifyError,
   createLogger,
   createServiceApp,
+  createMonitoring,
   forbidden,
   getContext,
   HttpError,
@@ -46,6 +47,8 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
   const name = SERVICE_NAMES.gateway;
   const logger = opts.logger ?? createLogger({ service: name, version: SHOP_VERSION, level: config.log.level, pretty: config.log.pretty });
   const metrics = new Metrics(name, SHOP_VERSION);
+  // Phase 3: Sentinel live monitoring (null when disabled). Must exist before the app is built.
+  metrics.sentinel = createMonitoring(config, name, logger);
   if (!config.internalToken) throw new Error('SHOP_INTERNAL_TOKEN is required');
   const internalToken = config.internalToken;
   let csrfSecret = config.csrfSecret;
@@ -263,7 +266,10 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
     logger,
     metrics,
     start: async () => undefined,
-    stop: async () => metrics.stop(),
+    stop: async () => {
+      await metrics.sentinel?.shutdown();
+      metrics.stop();
+    },
   };
 }
 

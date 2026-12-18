@@ -8,6 +8,7 @@ import { ID_PATTERN, newContext, round1, runWithContext, type RequestContext } f
 import { classifyError, forbidden, HttpError, unauthorized } from './http-error.js';
 import type { Logger } from './logger.js';
 import type { Metrics } from './metrics.js';
+import { monitoringMiddleware } from './monitoring.js';
 
 export interface AuthUser {
   id: string;
@@ -233,6 +234,7 @@ export function createServiceApp(opts: ServiceAppOptions): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', opts.trustProxy ?? false);
   app.use(requestContext());
+  if (opts.metrics.sentinel) app.use(monitoringMiddleware(opts.metrics.sentinel));
   app.use(accessLog(opts.logger, opts.metrics));
 
   app.get('/health', (_req, res) => {

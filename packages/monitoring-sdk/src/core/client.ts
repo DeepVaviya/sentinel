@@ -1,0 +1,461 @@
+import { hostname } from 'node:os';
+import { configFromEnv, resolveConfig } from '../config/index.js';
+import { SystemCollector } from '../collectors/system.js';
+import { CacheAggregator, DbAggregator, HttpAggregator, QueueAggregator } from '../metrics/aggregators.js';
+import { HttpTransport, TransportError, withRetry } from '../transport/http-transport.js';
+import type {
+  ConnectionState,
+  ErrorEvent,
+  HeartbeatPayload,
+  LogLevel,
+  QueueSnapshot,
+  ResolvedConfig,
+  SdkCounters,
+  SdkStatus,
+  SentinelConfig,
+  ServiceIdentity,
+  SpanEvent,
+  TelemetryBatch,
+  TelemetryContext,
+  TelemetryEvent,
+} from '../types/index.js';
+import { newId, nowIso, sanitizeMessage } from '../utils/index.js';
+import { SDK_NAME, SDK_VERSION } from '../version.js';
+import { getContext } from './context.js';
+
+const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
+
+export interface ClientDeps {
+  fetchImpl?: typeof fetch;
+  /** Injectable sleep for retry tests. */
+  sleep?: (ms: number) => Promise<void>;
+  retryBaseMs?: number;
+}
+
+/**
+ * One SDK client per process. Everything here is asynchronous and bounded: recording is an O(1)
+ * in-memory update, network I/O happens on timers, failures never throw into the application.
+ */
+export class SentinelClient {
+  readonly config: ResolvedConfig;
+  readonly service: ServiceIdentity;
+  readonly http: HttpAggregator;
+  readonly db: DbAggregator;
+  readonly cache: CacheAggregator;
+  readonly queues: QueueAggregator;
+
+  private readonly transport: HttpTransport | null;
+  private system: SystemCollector | null = null;
+  private queue: TelemetryEvent[] = [];
+  private timers: NodeJS.Timeout[] = [];
+  private inFlight: Promise<void> | null = null;
+  private stopped = false;
+  private stopping = false;
+  private started = false;
+  private state: ConnectionState;
+  private registered = false;
+  private lastSuccessAt: string | null = null;
+  private lastError: string | null = null;
+  private activeRequests = 0;
+  private counters = { sentEvents: 0, sentBatches: 0, droppedEvents: 0, failedBatches: 0, retries: 0 };
+  private readonly deps: ClientDeps;
+
+  constructor(config: SentinelConfig | ResolvedConfig, deps: ClientDeps = {}) {
+    this.config = resolveConfig(config);
+    this.deps = deps;
+    this.state = this.config.enabled ? 'connecting' : 'disabled';
+    this.service = {
+      name: this.config.serviceName,
+      version: this.config.serviceVersion,
+      environment: this.config.environment,
+      instanceId: newId(),
+      hostname: hostname().slice(0, 100),
+      pid: process.pid,
+      runtime: `node ${process.version}`,
+      startedAt: nowIso(),
+    };
+    this.http = new HttpAggregator(this.config.maxRoutes);
+    this.db = new DbAggregator(this.config.slowDbMs);
+    this.cache = new CacheAggregator();
+    this.queues = new QueueAggregator();
+    this.transport = this.config.enabled
+      ? new HttpTransport({
+          endpoint: this.config.endpoint,
+          apiKey: this.config.apiKey,
+          projectId: this.config.projectId,
+          timeoutMs: this.config.requestTimeoutMs,
+          compression: this.config.compression,
+          userAgent: `${SDK_NAME}/${SDK_VERSION}`,
+          fetchImpl: deps.fetchImpl,
+        })
+      : null;
+  }
+
+  get enabled() {
+    return this.config.enabled && !this.stopped;
+  }
+
+  get version() {
+    return SDK_VERSION;
+  }
+
+  /** Starts background collection, registration and heartbeats. Never blocks or throws. */
+  start(): this {
+    if (!this.config.enabled || this.started || this.stopped) return this;
+    this.started = true;
+    this.system = new SystemCollector();
+    const every = (ms: number, fn: () => unknown) => {
+      const t = setInterval(() => {
+        try {
+          void fn();
+        } catch (err) {
+          this.diag('timer task failed', err);
+        }
+      }, ms);
+      t.unref();
+      this.timers.push(t);
+    };
+    every(this.config.systemIntervalMs, () => this.collectSystem());
+    every(this.config.flushIntervalMs, () => this.flush());
+    every(this.config.heartbeatIntervalMs, () => this.heartbeat());
+    void this.register();
+    return this;
+  }
+
+  // ---- recording API (all O(1), never throw) ----------------------------------
+
+  requestStarted() {
+    this.activeRequests++;
+  }
+
+  requestFinished() {
+    this.activeRequests = Math.max(0, this.activeRequests - 1);
+  }
+
+  get active() {
+    return this.activeRequests;
+  }
+
+  recordHttp(method: string, route: string, status: number, durationMs: number, aborted = false) {
+    if (!this.enabled) return;
+    this.http.record(method.toUpperCase(), route, status, durationMs, aborted);
+  }
+
+  recordDb(collection: string, operation: string, durationMs: number, ok = true) {
+    if (!this.enabled) return;
+    this.db.record(collection, operation, durationMs, ok);
+  }
+
+  setDbConnection(state: 'connected' | 'connecting' | 'disconnected' | 'unknown', poolSize?: number) {
+    this.db.connection = poolSize === undefined ? { state } : { state, poolSize };
+  }
+
+  recordCacheLookup(hit: boolean) {
+    if (!this.enabled) return;
+    this.cache.lookup(hit);
+  }
+
+  recordCacheCommand(durationMs: number, ok = true) {
+    if (!this.enabled) return;
+    this.cache.command(durationMs, ok);
+  }
+
+  recordCacheError() {
+    if (!this.enabled) return;
+    this.cache.error();
+  }
+
+  setCacheConnection(state: 'connected' | 'connecting' | 'disconnected' | 'unknown') {
+    this.cache.connection = { state };
+  }
+
+  recordJob(queue: string, durationMs: number, outcome: 'completed' | 'failed', attemptsMade = 1, ctx?: TelemetryContext) {
+    if (!this.enabled) return;
+    this.queues.job(queue, durationMs, outcome, attemptsMade);
+    if (ctx?.correlationId) {
+      this.recordSpan({
+        kind: 'job',
+        name: queue,
+        status: outcome === 'completed' ? 200 : 500,
+        outcome: outcome === 'completed' ? 'ok' : 'error',
+        durationMs,
+        correlationId: ctx.correlationId,
+        requestId: ctx.requestId,
+        parentRequestId: ctx.parentRequestId,
+      });
+    }
+  }
+
+  recordQueueSnapshot(snapshot: QueueSnapshot) {
+    if (!this.enabled) return;
+    this.queues.snapshot(snapshot);
+  }
+
+  /** Error events carry a class, a sanitized message and request identifiers. Never bodies or stacks. */
+  captureError(err: unknown, extra: Partial<Pick<ErrorEvent, 'status' | 'method' | 'route' | 'errorClass'>> = {}) {
+    if (!this.enabled) return;
+    const e = err instanceof Error ? err : new Error(typeof err === 'string' ? err : 'Non-error thrown');
+    const ctx = getContext();
+    this.enqueue({
+      type: 'error',
+      id: newId(),
+      ts: nowIso(),
+      errorClass: (extra.errorClass ?? (e as { code?: unknown }).code?.toString() ?? e.name).slice(0, 80),
+      name: e.name.slice(0, 80),
+      message: sanitizeMessage(e.message),
+      status: extra.status,
+      method: extra.method,
+      route: extra.route,
+      requestId: ctx?.requestId,
+      correlationId: ctx?.correlationId,
+    });
+  }
+
+  /** Structured log forwarding. Only messages at or above config.logLevel are sent; fields are primitive and sanitized. */
+  log(level: LogLevel, message: string, fields?: Record<string, unknown>) {
+    if (!this.enabled || LEVELS[level] < LEVELS[this.config.logLevel]) return;
+    const ctx = getContext();
+    let clean: Record<string, string | number | boolean | null> | undefined;
+    if (fields) {
+      clean = {};
+      for (const [k, v] of Object.entries(fields).slice(0, 20)) {
+        if (/pass|secret|token|key|auth|cookie|card|upi|email/i.test(k)) continue;
+        if (typeof v === 'number' || typeof v === 'boolean' || v === null) clean[k.slice(0, 40)] = v;
+        else if (typeof v === 'string') clean[k.slice(0, 40)] = sanitizeMessage(v, 120);
+      }
+    }
+    this.enqueue({
+      type: 'log',
+      id: newId(),
+      ts: nowIso(),
+      level,
+      message: sanitizeMessage(message),
+      fields: clean,
+      requestId: ctx?.requestId,
+      correlationId: ctx?.correlationId,
+    });
+  }
+
+  recordSpan(span: Omit<SpanEvent, 'type' | 'id' | 'ts'> & { ts?: string }) {
+    if (!this.enabled) return;
+    if (this.config.spanSampleRate < 1 && Math.random() >= this.config.spanSampleRate) return;
+    this.enqueue({ type: 'span', id: newId(), ts: span.ts ?? nowIso(), ...span, durationMs: Math.round(span.durationMs * 100) / 100 });
+  }
+
+  // ---- status -----------------------------------------------------------------
+
+  status(): SdkStatus {
+    return {
+      state: this.state,
+      enabled: this.config.enabled,
+      registered: this.registered,
+      lastSuccessAt: this.lastSuccessAt,
+      lastError: this.lastError,
+      buffered: this.queue.length,
+      ...this.counters,
+    };
+  }
+
+  // ---- internals ----------------------------------------------------------------
+
+  private sdkCounters(): SdkCounters {
+    return {
+      droppedEvents: this.counters.droppedEvents,
+      failedBatches: this.counters.failedBatches,
+      retries: this.counters.retries,
+      buffered: this.queue.length,
+    };
+  }
+
+  private enqueue(ev: TelemetryEvent) {
+    if (this.queue.length >= this.config.maxQueueSize) {
+      this.counters.droppedEvents++;
+      return;
+    }
+    this.queue.push(ev);
+  }
+
+  private collectSystem() {
+    if (!this.system || !this.enabled) return;
+    this.enqueue(this.system.sample(this.activeRequests));
+  }
+
+  /** Moves the current aggregation windows into the send queue. */
+  private drainAggregates() {
+    for (const ev of [this.http.drain(), this.db.drain(), this.cache.drain(), this.queues.drain()]) if (ev) this.enqueue(ev);
+  }
+
+  private diag(message: string, err?: unknown) {
+    try {
+      this.config.onDiagnostic?.(message, err === undefined ? undefined : { error: sanitizeMessage(err) });
+    } catch {
+      /* diagnostics must never break the app */
+    }
+  }
+
+  private onSuccess() {
+    this.state = 'connected';
+    this.lastSuccessAt = nowIso();
+    this.lastError = null;
+  }
+
+  private onFailure(err: TransportError) {
+    this.lastError = err.message;
+    if (err.status === 401 || err.status === 403) {
+      if (this.state !== 'unauthorized') this.diag('Sentinel rejected the ingestion key; telemetry is paused', err);
+      this.state = 'unauthorized';
+      return;
+    }
+    // Recently successful -> degraded; otherwise offline.
+    const recent = this.lastSuccessAt && Date.now() - Date.parse(this.lastSuccessAt) < this.config.heartbeatIntervalMs * 3;
+    this.state = recent ? 'degraded' : 'offline';
+  }
+
+  private send<T>(path: string, body: unknown, retries: number): Promise<T> {
+    if (!this.transport) return Promise.reject(new TransportError('disabled', null, true));
+    return withRetry(() => this.transport!.post<T>(path, body), {
+      maxRetries: retries,
+      sleep: this.deps.sleep,
+      baseMs: this.deps.retryBaseMs,
+      isStopped: () => this.stopping || this.state === 'unauthorized',
+      onRetry: () => {
+        this.counters.retries++;
+      },
+    });
+  }
+
+  private async register(attempt = 0): Promise<void> {
+    if (!this.enabled || this.registered) return;
+    try {
+      await this.send('/register', { schemaVersion: 1, sentAt: nowIso(), sdk: { name: SDK_NAME, version: SDK_VERSION, counters: this.sdkCounters() }, service: this.service }, 0);
+      this.registered = true;
+      this.onSuccess();
+    } catch (err) {
+      this.onFailure(err as TransportError);
+      if ((err as TransportError).permanent || this.stopped) return;
+      // Heartbeats also register the service server-side, so this retry is best-effort.
+      const t = setTimeout(() => void this.register(attempt + 1), Math.min(60_000, 2000 * 2 ** attempt));
+      t.unref();
+    }
+  }
+
+  async heartbeat(): Promise<void> {
+    if (!this.enabled || this.state === 'unauthorized') return;
+    const body: HeartbeatPayload = {
+      schemaVersion: 1,
+      sentAt: nowIso(),
+      sdk: { name: SDK_NAME, version: SDK_VERSION, counters: this.sdkCounters() },
+      service: this.service,
+      activeRequests: this.activeRequests,
+      uptimeSec: Math.round(process.uptime()),
+    };
+    try {
+      await this.send('/heartbeat', body, 0);
+      this.registered = true;
+      this.onSuccess();
+    } catch (err) {
+      this.onFailure(err as TransportError);
+    }
+  }
+
+  /**
+   * Sends buffered telemetry. One batch request is in flight at a time; a batch keeps its batchId across
+   * retries so the server can de-duplicate. After maxRetries the batch is dropped and counted.
+   */
+  flush(opts: { retries?: number } = {}): Promise<void> {
+    if (!this.config.enabled || this.stopped) return Promise.resolve();
+    if (this.inFlight) return this.inFlight;
+    this.drainAggregates();
+    if (!this.queue.length || this.state === 'unauthorized') {
+      if (this.state === 'unauthorized' && this.queue.length) {
+        this.counters.droppedEvents += this.queue.length;
+        this.queue = [];
+      }
+      return Promise.resolve();
+    }
+    const retries = opts.retries ?? this.config.maxRetries;
+    this.inFlight = (async () => {
+      try {
+        // Send only what was buffered when this flush started; events recorded meanwhile wait for the
+        // next interval (otherwise a busy service would send tiny batches back to back).
+        let remaining = this.queue.length;
+        while (remaining > 0 && this.queue.length && this.state !== 'unauthorized') {
+          const events = this.queue.splice(0, Math.min(this.config.maxBatchSize, remaining));
+          remaining -= events.length;
+          const batch: TelemetryBatch = {
+            schemaVersion: 1,
+            batchId: newId(),
+            sentAt: nowIso(),
+            sdk: { name: SDK_NAME, version: SDK_VERSION, counters: this.sdkCounters() },
+            service: this.service,
+            events,
+          };
+          try {
+            await this.send('/batch', batch, retries);
+            this.counters.sentBatches++;
+            this.counters.sentEvents += events.length;
+            this.registered = true;
+            this.onSuccess();
+          } catch (err) {
+            this.counters.failedBatches++;
+            this.counters.droppedEvents += events.length;
+            this.onFailure(err as TransportError);
+            this.diag('Telemetry batch dropped', err);
+            break; // the rest waits for the next interval
+          }
+        }
+      } finally {
+        this.inFlight = null;
+      }
+    })();
+    return this.inFlight;
+  }
+
+  /** Stops timers and sends what is buffered once (no retries, bounded by requestTimeoutMs). */
+  async shutdown(): Promise<void> {
+    if (this.stopped || this.stopping) return;
+    this.stopping = true;
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    if (this.config.enabled && this.started) {
+      try {
+        // A batch may be waiting in backoff: give it at most one request timeout, then move on.
+        if (this.inFlight) {
+          let timer: NodeJS.Timeout | undefined;
+          await Promise.race([
+            this.inFlight.catch(() => undefined),
+            new Promise<void>((r) => {
+              timer = setTimeout(r, this.config.requestTimeoutMs);
+              timer.unref();
+            }),
+          ]);
+          clearTimeout(timer);
+        }
+        this.collectSystem();
+        if (this.inFlight) {
+          this.drainAggregates();
+          this.counters.droppedEvents += this.queue.length;
+          this.queue = [];
+        } else {
+          await this.flush({ retries: 0 });
+        }
+      } catch (err) {
+        this.diag('final flush failed', err);
+      }
+    }
+    this.stopped = true;
+    this.system?.stop();
+    this.system = null;
+    if (this.config.enabled) this.state = 'offline';
+  }
+}
+
+/** Builds a client from explicit options merged over SENTINEL_* environment variables. */
+export function createClient(options: Partial<SentinelConfig> = {}, deps?: ClientDeps): SentinelClient {
+  const merged: Partial<SentinelConfig> = { ...configFromEnv(), ...stripUndefined(options) };
+  return new SentinelClient(merged as SentinelConfig, deps);
+}
+
+function stripUndefined<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}

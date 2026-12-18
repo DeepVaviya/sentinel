@@ -31,7 +31,9 @@ export function seededRandom(seed = 12345) {
   return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
-export async function startTestApp(opts: { modelPath?: string } = {}): Promise<TestContext> {
+export async function startTestApp(
+  opts: { modelPath?: string; live?: Parameters<typeof createServices>[0]['live'] } = {},
+): Promise<TestContext> {
   const dbName = `sentinel_test_${randomBytes(4).toString('hex')}`;
   try {
     await mongoose.connect(MONGO_BASE, { dbName, serverSelectionTimeoutMS: 3000 });
@@ -48,6 +50,7 @@ export async function startTestApp(opts: { modelPath?: string } = {}): Promise<T
     logger,
     modelPath: opts.modelPath,
     simulation: { autoTick: false, random: seededRandom() },
+    live: opts.live,
   });
   await services.inference.load();
   const app = createApp(services);
@@ -64,6 +67,7 @@ export async function startTestApp(opts: { modelPath?: string } = {}): Promise<T
     baseUrl: `http://127.0.0.1:${port}`,
     close: async () => {
       await services.simulations.shutdown();
+      await services.live.stop();
       await new Promise<void>((resolve) => io.close(() => resolve()));
       if (httpServer.listening) await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       await mongoose.connection.dropDatabase().catch(() => undefined);

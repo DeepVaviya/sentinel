@@ -20,6 +20,8 @@ export const PERMISSIONS = {
   'incident:acknowledge': 'developer',
   'simulation:control': 'developer',
   'recovery:approve': 'developer',
+  'integration:read': 'developer',
+  'integration:manage': 'admin',
 } as const satisfies Record<string, Role>;
 export type Permission = keyof typeof PERMISSIONS;
 

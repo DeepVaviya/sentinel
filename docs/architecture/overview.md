@@ -57,7 +57,7 @@ Approval is allowed from OPEN or INVESTIGATING. Approving from OPEN also records
 
 ## ShopSphere (Phase 2)
 
-ShopSphere is a separate application in `shopsphere/` that Sentinel will monitor from Phase 3. It runs on:
+ShopSphere is a separate application in `shopsphere/`, which Sentinel monitors in live mode (Phase 3). It runs on:
 
 - storefront 5174
 - gateway 5000
@@ -65,4 +65,19 @@ ShopSphere is a separate application in `shopsphere/` that Sentinel will monitor
 - workers 5006
 - Docker MongoDB 27019 and Redis 6380
 
-Its design is in [shopsphere/docs/architecture.md](../../shopsphere/docs/architecture.md). Sentinel and ShopSphere share no code, database, cookie or environment file. `npm run dev:all` only launches both side by side.
+Its design is in [shopsphere/docs/architecture.md](../../shopsphere/docs/architecture.md). Sentinel and ShopSphere share no database, cookie or environment file. `npm run dev:all` only launches both side by side.
+
+## Live monitoring (Phase 3)
+
+```
+ShopSphere processes ──@sentinel-ai/sdk (in-memory aggregates → batched POST, gzip, Bearer key)──▶ /api/v1/telemetry
+        ▲ the only shared code is the SDK package                                       │ validate → auth → rate limit → dedup
+        │                                                                               ▼
+        │                                         rollups (bulkWrite) · errors · spans · service registry (MongoDB 27018)
+        │                                                                               │
+        └── ShopSphere keeps running if Sentinel is down     LiveMonitor (15 s): status + RULE-BASED incidents ──▶ Socket.IO ──▶ /live/* pages
+```
+
+- **Separation:** live and simulation data never share collections, routes, socket events or pages.
+- **Rule-based only:** the synthetic ML model is not applied to live telemetry, and live incidents never trigger recovery.
+- **Details:** [../live-monitoring.md](../live-monitoring.md).

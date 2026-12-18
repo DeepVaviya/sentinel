@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env.js';
 import { createAuthController } from '../controllers/auth.controller.js';
 import { createIncidentController } from '../controllers/incident.controller.js';
+import { createIngestionKeyController, createLiveController } from '../controllers/live.controller.js';
 import { createProjectController } from '../controllers/project.controller.js';
 import { createSimulationController } from '../controllers/simulation.controller.js';
 import { createSystemController } from '../controllers/system.controller.js';
@@ -18,6 +19,8 @@ export function createApiRouter(services: Services): Router {
   const projects = createProjectController(services);
   const incidents = createIncidentController(services);
   const simulations = createSimulationController(services);
+  const live = createLiveController(services);
+  const keys = createIngestionKeyController(services);
 
   const authLimiter = rateLimit({
     windowMs: 15 * 60_000,
@@ -72,6 +75,28 @@ export function createApiRouter(services: Services): Router {
   router.post('/simulations/start', requirePermission('simulation:control'), simulations.start);
   router.post('/simulations/stop', requirePermission('simulation:control'), simulations.stop);
   router.post('/simulations/recover', requirePermission('recovery:approve'), simulations.recover);
+
+  // Phase 3: LIVE monitoring reads (real SDK telemetry; never mixed with simulation data)
+  router.get('/monitoring/services', requirePermission('project:read'), live.services);
+  router.get('/monitoring/overview', requirePermission('project:read'), live.overview);
+  router.get('/monitoring/metrics', requirePermission('project:read'), live.metrics);
+  router.get('/monitoring/endpoints', requirePermission('project:read'), live.endpoints);
+  router.get('/monitoring/errors', requirePermission('project:read'), live.errors);
+  router.get('/monitoring/database', requirePermission('project:read'), live.database);
+  router.get('/monitoring/cache', requirePermission('project:read'), live.cache);
+  router.get('/monitoring/queues', requirePermission('project:read'), live.queues);
+  router.get('/monitoring/requests', requirePermission('project:read'), live.requests);
+  router.get('/monitoring/requests/:correlationId', requirePermission('project:read'), live.journey);
+  router.get('/monitoring/incidents', requirePermission('incident:read'), live.incidents);
+  router.get('/monitoring/incidents/:id', requirePermission('incident:read'), live.incident);
+  router.get('/monitoring/environments', requirePermission('project:read'), live.environments);
+  router.get('/monitoring/thresholds', requirePermission('project:read'), live.thresholds);
+
+  // Phase 3: project ingestion keys for the SDK
+  router.get('/projects/:id/ingestion-keys', requirePermission('integration:read'), keys.list);
+  router.post('/projects/:id/ingestion-keys', requirePermission('integration:manage'), keys.create);
+  router.post('/projects/:id/ingestion-keys/:keyId/revoke', requirePermission('integration:manage'), keys.revoke);
+  router.post('/projects/:id/ingestion-keys/:keyId/rotate', requirePermission('integration:manage'), keys.rotate);
 
   return router;
 }

@@ -41,6 +41,26 @@ const schema = z.object({
     .default(24),
   MODEL_PATH: z.string().default(DEFAULT_MODEL_PATH),
   SERVE_FRONTEND: bool,
+  // Phase 3: live telemetry ingestion and rule-based live monitoring (documented in docs/live-monitoring.md)
+  TELEMETRY_BODY_LIMIT_KB: z.coerce.number().int().min(16).max(10_240).default(1024),
+  TELEMETRY_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(1200),
+  LIVE_EVAL_INTERVAL_MS: z.coerce.number().int().min(1000).max(300_000).default(15_000),
+  LIVE_OFFLINE_AFTER_MS: z.coerce.number().int().min(5000).max(3_600_000).default(45_000),
+  LIVE_WINDOW_MS: z.coerce.number().int().min(10_000).max(900_000).default(60_000),
+  LIVE_DEGRADED_ERROR_RATE_PCT: z.coerce.number().min(0).max(100).default(10),
+  LIVE_DEGRADED_P95_MS: z.coerce.number().positive().default(2000),
+  LIVE_DEGRADED_CPU_PCT: z.coerce.number().positive().default(90),
+  LIVE_CPU_PCT: z.coerce.number().positive().default(85),
+  LIVE_RSS_MB: z.coerce.number().positive().default(1024),
+  LIVE_ERROR_RATE_PCT: z.coerce.number().min(0).max(100).default(5),
+  LIVE_P95_MS: z.coerce.number().positive().default(1500),
+  LIVE_DB_P95_MS: z.coerce.number().positive().default(500),
+  LIVE_QUEUE_BACKLOG: z.coerce.number().int().positive().default(100),
+  LIVE_MIN_REQUESTS: z.coerce.number().int().min(1).default(20),
+  LIVE_MIN_DB_OPS: z.coerce.number().int().min(1).default(10),
+  LIVE_BREACHES_TO_OPEN: z.coerce.number().int().min(1).max(20).default(3),
+  LIVE_HEALTHY_TO_RESOLVE: z.coerce.number().int().min(1).max(20).default(4),
+  LIVE_COOLDOWN_MS: z.coerce.number().int().min(0).default(300_000),
 });
 
 // Empty values (e.g. "SESSION_SECRET=" copied from .env.example) mean "not set".
@@ -89,6 +109,35 @@ export const env = {
   metricRetentionMs: raw.METRIC_RETENTION_HOURS * 3_600_000,
   modelPath: raw.MODEL_PATH,
   serveFrontend: raw.SERVE_FRONTEND ?? isProduction,
+  telemetry: {
+    bodyLimitBytes: raw.TELEMETRY_BODY_LIMIT_KB * 1024,
+    rateLimitPerMin: raw.TELEMETRY_RATE_LIMIT_PER_MIN,
+  },
+  live: {
+    evalIntervalMs: raw.LIVE_EVAL_INTERVAL_MS,
+    offlineAfterMs: raw.LIVE_OFFLINE_AFTER_MS,
+    windowMs: raw.LIVE_WINDOW_MS,
+    degraded: {
+      errorRatePct: raw.LIVE_DEGRADED_ERROR_RATE_PCT,
+      p95Ms: raw.LIVE_DEGRADED_P95_MS,
+      cpuPct: raw.LIVE_DEGRADED_CPU_PCT,
+      minRequests: raw.LIVE_MIN_REQUESTS,
+    },
+    rules: {
+      cpuPct: raw.LIVE_CPU_PCT,
+      rssMb: raw.LIVE_RSS_MB,
+      errorRatePct: raw.LIVE_ERROR_RATE_PCT,
+      p95Ms: raw.LIVE_P95_MS,
+      dbP95Ms: raw.LIVE_DB_P95_MS,
+      queueBacklog: raw.LIVE_QUEUE_BACKLOG,
+      minRequests: raw.LIVE_MIN_REQUESTS,
+      minDbOps: raw.LIVE_MIN_DB_OPS,
+      breachesToOpen: raw.LIVE_BREACHES_TO_OPEN,
+      healthyToResolve: raw.LIVE_HEALTHY_TO_RESOLVE,
+      resolveRatio: 0.8,
+      cooldownMs: raw.LIVE_COOLDOWN_MS,
+    },
+  },
 } as const;
 
 export type Env = typeof env;

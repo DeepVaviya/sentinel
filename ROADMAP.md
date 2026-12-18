@@ -17,7 +17,7 @@ Only features that are implemented and tested are marked done. Each phase introd
 - ✅ ML inference service around the preserved v0.1 classifier (versioning, validation, graceful degradation)
 - ✅ Midnight Titanium UI: Login, Register, Overview, Projects, Project details, Live Metrics, Incidents, Incident details, Simulation Lab, Settings
 - ✅ Development seed built from the real pipeline. 57 automated tests (ML, API, sockets, frontend units)
-- ⬜ Organization invitations and member management UI (moved to Phase 3)
+- ⬜ Organization invitations and member management UI (still open; not in the Phase 3 spec)
 - ⬜ Playwright end-to-end tests (moved to Phase 11)
 
 ## Phase 2: ShopSphere distributed demo application ✅
@@ -48,12 +48,36 @@ A real target to monitor, in `shopsphere/`, independent from Sentinel (own ports
 - ⬜ Synthetic traffic generator and reversible fault switches (moved to Phase 5, where controlled experiments need them)
 - ⬜ Playwright end-to-end tests (Phase 11)
 
-## Phase 3: Sentinel monitoring SDK ⬜
+## Phase 3: Sentinel monitoring SDK and live monitoring ✅
 
-- `packages/monitoring-sdk`: an Express middleware and Node client that send metrics to Sentinel
-- Project API keys (hashed at rest, scoped, revocable) and an ingestion endpoint with validation and back-pressure
-- Organization management: invitations, member roles, audit log viewer
-- Integrations page
+Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulation data.
+
+- ✅ `@sentinel-ai/sdk` (`packages/monitoring-sdk`, private, ESM + CJS + types):
+  - config validation and env loading
+  - Express middleware: normalized routes, p50/p95/p99, 4xx/5xx, aborted requests; health checks excluded
+  - process metrics: CPU, memory, event-loop delay, uptime, active requests
+  - error capture with sanitized messages, opt-in log forwarding
+  - opt-in Mongoose, ioredis and BullMQ adapters
+  - AsyncLocalStorage correlation
+  - batched transport: bounded buffer, gzip, timeouts, backoff with jitter, dedup ids, dropped-event counters, graceful shutdown
+- ✅ Ingestion API `/api/v1/telemetry/{register,heartbeat,batch,verify}`:
+  - zod validation, ingestion-key auth, project isolation
+  - size and rate limits, batch dedup, timestamp window
+  - bulk rollup writes with TTL retention: 10 s rollups 24 h, 1 m rollups 7 d, errors 14 d; incidents never expire
+- ✅ Ingestion keys:
+  - sha256 hashes only, one project per key; masked list
+  - full key shown once; revoke and rotate; last-used dates; audit log
+  - `monitor:setup` (fills empty env values only) and `monitor:verify`
+- ✅ ShopSphere integration in the gateway, auth, product, cart, order, payment and workers: registration, heartbeats, DB/cache/queue telemetry, and journeys from browser → gateway → services → workers
+- ✅ Live mode in the Sentinel UI:
+  - pages: Live Overview, Services (HEALTHY/DEGRADED/OFFLINE/UNKNOWN), API Performance, Database, Cache & Queues, Error Explorer, Request Journey, Live Incidents, SDK Integrations
+  - environment and range selectors (5m/15m/1h/6h/24h), Socket.IO updates, data-source indicator
+- ✅ RULE-BASED live incidents:
+  - rules: heartbeat stopped, sustained CPU, sustained memory, error rate, slow API, slow DB, growing queue backlog
+  - minimum samples, sustained windows, hysteresis, cooldowns, no duplicates, stored evidence, auto-resolve
+  - no ML diagnosis of real telemetry and no recovery actions
+- 🟡 SDK overhead benchmark (`npm run benchmark:sdk`): the < 5% latency target is met only at moderate fixed load, not under CPU saturation. See [docs/sdk-benchmark.md](docs/sdk-benchmark.md).
+- ⬜ Organization invitations, member roles UI and audit log viewer (not part of the Phase 3 spec; still open)
 
 ## Phase 4: OpenTelemetry and real application monitoring ⬜
 

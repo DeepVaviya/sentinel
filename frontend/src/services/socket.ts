@@ -8,6 +8,9 @@ const DISPATCHED = [
   'incident:created',
   'incident:updated',
   'incident:event',
+  'live:telemetry',
+  'live:service',
+  'live:incident',
 ] as const;
 
 type SentinelSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
