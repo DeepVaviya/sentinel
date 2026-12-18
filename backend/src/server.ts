@@ -24,6 +24,7 @@ async function main() {
     const interrupted = await services.simulations.markInterruptedSessions();
     if (interrupted)
       logger.info({ interrupted }, 'Marked simulations left running by a previous process as interrupted');
+    services.live.start();
   });
 
   httpServer.listen(env.port, env.host, () => {
@@ -51,6 +52,7 @@ async function main() {
     try {
       db.cancel();
       await services.simulations.shutdown();
+      await services.live.stop();
       await new Promise<void>((resolve) => io.close(() => resolve()));
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       await disconnectDatabase();

@@ -34,6 +34,10 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     httpErr = new HttpError(400, 'INVALID_JSON', 'Request body is not valid JSON');
   else if ((err as { type?: string })?.type === 'entity.too.large')
     httpErr = new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large');
+  else if ((err as { type?: string })?.type === 'encoding.unsupported')
+    httpErr = new HttpError(415, 'UNSUPPORTED_ENCODING', 'Unsupported Content-Encoding');
+  else if ((err as { code?: string })?.code === 'Z_DATA_ERROR' || (err as { code?: string })?.code === 'Z_BUF_ERROR')
+    httpErr = new HttpError(400, 'INVALID_ENCODING', 'Request body is not valid gzip/deflate data');
   else if (isDatabaseUnavailable(err))
     httpErr = new HttpError(503, 'DATABASE_UNAVAILABLE', 'The database is unavailable. Try again shortly.');
   else

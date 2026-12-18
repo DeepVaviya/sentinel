@@ -6,6 +6,7 @@ export * from './lifecycle.js';
 export * from './logger.js';
 export * from './metrics.js';
 export * from './mongo.js';
+export * from './monitoring.js';
 export * from './queues.js';
 export * from './redis.js';
 export * from './service-client.js';

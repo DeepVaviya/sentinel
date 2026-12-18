@@ -7,6 +7,8 @@ import { Metrics } from './metrics.js';
 import { MongoHandle } from './mongo.js';
 import { Cache, createRedisClient } from './redis.js';
 import { ServiceClient } from './service-client.js';
+import { instrumentIoredis, trackMongooseConnection } from '@sentinel-ai/sdk';
+import { createMonitoring } from './monitoring.js';
 
 export interface ServiceBase {
   name: string;
@@ -44,6 +46,14 @@ export function createServiceBase(
   });
   const redis = createRedisClient(config.redis.url, logger, name);
   const cache = new Cache(redis, { prefix: `${config.redis.prefix}:${key}`, metrics, logger });
+  // Phase 3: live monitoring through the Sentinel SDK. Database and cache timings are reported by
+  // MongoHandle and Cache (already measured there), so Mongoose itself is not instrumented twice.
+  const sentinel = createMonitoring(config, name, logger);
+  if (sentinel) {
+    metrics.sentinel = sentinel;
+    instrumentIoredis(sentinel, redis);
+    trackMongooseConnection(sentinel, mongo.conn as never);
+  }
 
   return {
     name,
@@ -64,6 +74,7 @@ export function createServiceBase(
       return { mongodb: db, redis: redisCheck };
     },
     close: async () => {
+      await sentinel?.shutdown();
       await mongo.close();
       redis.disconnect();
       metrics.stop();

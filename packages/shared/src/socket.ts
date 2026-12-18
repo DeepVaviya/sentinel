@@ -1,4 +1,5 @@
 import type { IncidentDTO, IncidentEventDTO, MetricSampleDTO, SimulationStateDTO } from './dto.js';
+import type { LiveIncidentDTO, LiveServiceNotice, LiveTelemetryNotice } from './telemetry.js';
 
 export type Ack<T> = (
   response: { ok: true; data: T } | { ok: false; error: { code: string; message: string } },
@@ -18,6 +19,10 @@ export interface ServerToClientEvents {
   'incident:updated': (incident: IncidentDTO) => void;
   'incident:event': (event: IncidentEventDTO & { projectId: string }) => void;
   'session:revoked': () => void;
+  /** LIVE monitoring (Phase 3): never mixed with the simulation events above. Throttled per project. */
+  'live:telemetry': (notice: LiveTelemetryNotice) => void;
+  'live:service': (notice: LiveServiceNotice) => void;
+  'live:incident': (incident: LiveIncidentDTO) => void;
 }
 
 export interface ClientToServerEvents {

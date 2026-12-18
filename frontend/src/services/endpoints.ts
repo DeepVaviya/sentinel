@@ -15,6 +15,22 @@ import type {
   SimulationStateDTO,
   TimeRange,
   UpdateProfileInput,
+  IngestionKeyDTO,
+  IngestionKeySecretDTO,
+  LiveCacheDTO,
+  LiveDatabaseDTO,
+  LiveEndpointsDTO,
+  LiveEnvironment,
+  LiveErrorsDTO,
+  LiveIncidentDTO,
+  LiveMetricsDTO,
+  LiveOverviewDTO,
+  LiveQueuesDTO,
+  LiveRange,
+  LiveThresholdsDTO,
+  MonitoredServiceDTO,
+  RecentJourneyDTO,
+  RequestJourneyDTO,
 } from '@sentinel/shared';
 import { api, ApiError } from './api';
 
@@ -28,6 +44,43 @@ export interface IncidentFilters {
   from?: string;
   to?: string;
 }
+
+export interface LiveFilters {
+  projectId: string;
+  range: LiveRange;
+  environment?: LiveEnvironment | null;
+  service?: string | null;
+}
+
+const liveQuery = (f: LiveFilters, extra: Record<string, string | undefined> = {}) => ({
+  query: { projectId: f.projectId, range: f.range, environment: f.environment ?? undefined, service: f.service ?? undefined, ...extra },
+});
+
+/** LIVE monitoring API (real SDK telemetry). Never mixed with the simulation endpoints above. */
+export const liveEndpoints = {
+  environments: (projectId: string) => api<LiveEnvironment[]>('/monitoring/environments', { query: { projectId } }),
+  overview: (f: LiveFilters) => api<LiveOverviewDTO>('/monitoring/overview', liveQuery(f)),
+  services: (f: LiveFilters) => api<MonitoredServiceDTO[]>('/monitoring/services', liveQuery(f)),
+  metrics: (f: LiveFilters) => api<LiveMetricsDTO>('/monitoring/metrics', liveQuery(f)),
+  endpoints: (f: LiveFilters) => api<LiveEndpointsDTO>('/monitoring/endpoints', liveQuery(f)),
+  database: (f: LiveFilters) => api<LiveDatabaseDTO>('/monitoring/database', liveQuery(f)),
+  cache: (f: LiveFilters) => api<LiveCacheDTO>('/monitoring/cache', liveQuery(f)),
+  queues: (f: LiveFilters) => api<LiveQueuesDTO>('/monitoring/queues', liveQuery(f)),
+  errors: (f: LiveFilters, kind?: 'error' | 'log') => api<LiveErrorsDTO>('/monitoring/errors', liveQuery(f, { kind })),
+  recentJourneys: (f: LiveFilters) => api<RecentJourneyDTO[]>('/monitoring/requests', liveQuery(f)),
+  journey: (projectId: string, correlationId: string) =>
+    api<RequestJourneyDTO>(`/monitoring/requests/${encodeURIComponent(correlationId)}`, { query: { projectId } }),
+  incidents: (projectId: string, status?: 'open' | 'resolved') =>
+    api<LiveIncidentDTO[]>('/monitoring/incidents', { query: { projectId, status } }),
+  thresholds: () => api<LiveThresholdsDTO>('/monitoring/thresholds'),
+  keys: (projectId: string) => api<IngestionKeyDTO[]>(`/projects/${projectId}/ingestion-keys`),
+  createKey: (projectId: string, name: string) =>
+    api<IngestionKeySecretDTO>(`/projects/${projectId}/ingestion-keys`, { method: 'POST', body: { name } }),
+  revokeKey: (projectId: string, keyId: string) =>
+    api<IngestionKeyDTO>(`/projects/${projectId}/ingestion-keys/${keyId}/revoke`, { method: 'POST' }),
+  rotateKey: (projectId: string, keyId: string) =>
+    api<IngestionKeySecretDTO>(`/projects/${projectId}/ingestion-keys/${keyId}/rotate`, { method: 'POST' }),
+};
 
 export const endpoints = {
   /** Returns null when not signed in. */

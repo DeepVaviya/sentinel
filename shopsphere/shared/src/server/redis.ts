@@ -63,6 +63,11 @@ export class Cache {
     const ms = performance.now() - start;
     this.opts.metrics.inc('cache_requests_total', { namespace: ns, result });
     this.opts.metrics.observe('cache_operation_duration_ms', { op }, ms);
+    const sentinel = this.opts.metrics.sentinel;
+    if (sentinel) {
+      if (result === 'error') sentinel.recordCacheError();
+      else sentinel.recordCacheLookup(result === 'hit');
+    }
     const ctx = currentContext();
     if (ctx && (result === 'hit' || result === 'miss' || result === 'skip')) {
       if (result === 'hit') ctx.cache.hits++;

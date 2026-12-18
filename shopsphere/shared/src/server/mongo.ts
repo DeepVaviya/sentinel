@@ -80,6 +80,7 @@ export class MongoHandle {
       ctx.db.ms += ms;
     }
     this.opts.metrics.observe('db_operation_duration_ms', { collection, op }, ms);
+    this.opts.metrics.sentinel?.recordDb(collection, op === 'save' ? 'insertOne' : op, ms, ok);
     if (!ok) this.opts.metrics.inc('db_operation_errors_total', { collection, op });
     if (ms >= this.opts.slowMs) {
       this.opts.logger.warn(

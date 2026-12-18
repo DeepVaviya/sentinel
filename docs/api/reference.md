@@ -65,6 +65,28 @@ Passwords: 10–128 characters with at least one letter and one number. Register
 | POST   | `/simulations/stop`             | developer | `{ projectId }`                 | Idempotent                                                                                                              |
 | POST   | `/simulations/recover`          | developer | `{ projectId, note? }`          | Requires a running simulation and an open/investigating incident. Resets the **simulator only**                         |
 
+## Live monitoring (Phase 3)
+
+Full details, including query parameters, response shapes, limits and status codes: [../live-monitoring.md](../live-monitoring.md). DTO and zod types: `packages/shared/src/telemetry.ts`.
+
+| Method | Path | Role | Notes |
+| ------ | ---- | ---- | ----- |
+| GET | `/monitoring/services`, `/overview`, `/metrics`, `/endpoints`, `/errors`, `/database`, `/cache`, `/queues`, `/requests`, `/requests/:correlationId`, `/environments`, `/thresholds` | viewer | `?projectId=&environment=&range=5m\|15m\|1h\|6h\|24h` (`service=` where relevant). Real SDK data only |
+| GET | `/monitoring/incidents`, `/monitoring/incidents/:id` | viewer | LIVE, RULE-BASED incidents (separate from `/incidents`) |
+| GET | `/projects/:id/ingestion-keys` | developer | Masked keys only |
+| POST | `/projects/:id/ingestion-keys` | admin | `{ name }`. Returns the full key **once** (`IngestionKeySecretDTO`). 409 `KEY_LIMIT` at 20 active keys |
+| POST | `/projects/:id/ingestion-keys/:keyId/revoke` | admin | Idempotent |
+| POST | `/projects/:id/ingestion-keys/:keyId/rotate` | admin | Revokes the old key and returns the new key once. 409 `KEY_REVOKED` if the key is already revoked |
+
+SDK-only ingestion routes (no session or CSRF; `Authorization: Bearer snt_…` and `X-Sentinel-Project`):
+
+| Method | Path | Success | Errors |
+| ------ | ---- | ------- | ------ |
+| POST | `/telemetry/register` | 201 | 400 `VALIDATION_ERROR`, 401 `INVALID_API_KEY`, 403 `PROJECT_MISMATCH`, 413, 429 `RATE_LIMITED` |
+| POST | `/telemetry/heartbeat` | 200 | same |
+| POST | `/telemetry/batch` | 202, or 200 with `duplicate: true` | same, plus 422 `TIMESTAMP_OUT_OF_RANGE` |
+| GET | `/telemetry/verify` | 200 | 401, 403 |
+
 ## Socket.IO
 
 Path `/socket.io`. Authenticated by the session cookie during the handshake. The browser `Origin` must be in `CLIENT_ORIGIN`. Connect errors: `UNAUTHORIZED`, `NO_ORGANIZATION`.
@@ -76,7 +98,7 @@ Client → server
 | `project:subscribe`   | `{ projectId }` | `{ ok: true, data: { projectId, simulation, recentSamples (≤120), activeIncident } }` or `{ ok: false, error }` |
 | `project:unsubscribe` | `{ projectId }` | none                                                                                                            |
 
-Server → client
+Server → client (live mode adds `live:telemetry` (throttled per service), `live:service` and `live:incident`, sent to the subscribed project room only)
 
 | Event                                  | Room          | Payload                            |
 | -------------------------------------- | ------------- | ---------------------------------- |

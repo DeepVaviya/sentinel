@@ -74,7 +74,9 @@ export const onUnauthorized = (fn: () => void) => {
 /** Calls the ShopSphere gateway. Cookies carry the session; mutating calls carry a CSRF token. */
 export async function api<T>(path: string, opts: RequestOptions = {}, retried = false): Promise<T> {
   const method = opts.method ?? 'GET';
-  const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  // A fresh correlation id per user action lets Sentinel show the full request journey
+  // (browser -> gateway -> services -> workers). It is an opaque random id, nothing personal.
+  const headers: Record<string, string> = { Accept: 'application/json', 'X-Correlation-Id': crypto.randomUUID(), ...opts.headers };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (method !== 'GET') headers['X-CSRF-Token'] = await csrfToken().catch(() => '');
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Starts every ShopSphere process (and, with --with-sentinel, Sentinel AI too) in one terminal with
 // labelled output. Generates a per-run internal token when none is configured. Ctrl+C stops everything.
+import { execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -80,6 +81,18 @@ if (!mongoUp || !redisUp) {
       '\n[shop:dev] Run `npm run shop:db:up` first. Services start anyway and keep retrying.\n',
   );
 }
+
+// The services import the Sentinel SDK from its build output; build it once if needed (a few seconds).
+if (!existsSync(join(repoRoot, 'packages', 'monitoring-sdk', 'dist', 'index.js'))) {
+  console.log('[shop:dev] Building the Sentinel SDK (packages/monitoring-sdk) ...');
+  execSync('npm run sdk:build', { cwd: repoRoot, stdio: 'inherit' });
+}
+const monitoring = get('SENTINEL_ENABLED', 'false') === 'true' && get('SENTINEL_API_KEY', '') !== '';
+console.log(
+  monitoring
+    ? `[shop:dev] Sentinel monitoring ON -> ${get('SENTINEL_ENDPOINT', 'http://127.0.0.1:4000')} (key loaded from shopsphere/.env, not printed)`
+    : '[shop:dev] Sentinel monitoring OFF (run `npm run monitor:setup` to connect ShopSphere to Sentinel)',
+);
 
 console.log(`\nStarting ${withSentinel ? 'Sentinel AI + ' : ''}ShopSphere. Storefront: http://localhost:5174  Gateway: http://127.0.0.1:${get('GATEWAY_PORT', 5000)}`);
 if (env.SHOP_INTERNAL_TOKEN) console.log('Generated a per-run internal service token (set SHOP_INTERNAL_TOKEN in shopsphere/.env to fix one).');

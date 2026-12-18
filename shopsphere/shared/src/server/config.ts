@@ -69,6 +69,17 @@ const schema = z.object({
   RECONCILE_INTERVAL_MS: ms(300_000, 86_400_000),
   QUEUE_DEPTH_SAMPLE_MS: ms(15_000),
   SHOP_SERVE_FRONTEND: bool,
+
+  // Sentinel AI monitoring (Phase 3). Validated by the SDK; invalid or missing values disable monitoring.
+  SENTINEL_ENABLED: bool,
+  SENTINEL_ENDPOINT: z.string().optional(),
+  SENTINEL_PROJECT_ID: z.string().optional(),
+  SENTINEL_API_KEY: z.string().optional(),
+  SENTINEL_ENVIRONMENT: z.string().optional(),
+  SENTINEL_FLUSH_INTERVAL_MS: z.coerce.number().int().optional(),
+  SENTINEL_SYSTEM_INTERVAL_MS: z.coerce.number().int().optional(),
+  SENTINEL_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().optional(),
+  SENTINEL_SPAN_SAMPLE_RATE: z.coerce.number().optional(),
 });
 
 export type ShopEnv = z.infer<typeof schema>;
@@ -99,6 +110,18 @@ export interface ShopConfig {
   reconcileIntervalMs: number;
   queueDepthSampleMs: number;
   serveFrontend: boolean;
+  /** Server-side only. The API key never reaches the storefront bundle or logs. */
+  sentinel: {
+    enabled: boolean;
+    endpoint?: string;
+    projectId?: string;
+    apiKey?: string;
+    environment?: string;
+    flushIntervalMs?: number;
+    systemIntervalMs?: number;
+    heartbeatIntervalMs?: number;
+    spanSampleRate?: number;
+  };
 }
 
 /** Finds shopsphere/.env by walking up from the working directory (npm runs scripts in the package folder). */
@@ -175,6 +198,17 @@ export function parseShopConfig(source: Record<string, string | undefined>): Sho
     reconcileIntervalMs: e.RECONCILE_INTERVAL_MS,
     queueDepthSampleMs: e.QUEUE_DEPTH_SAMPLE_MS,
     serveFrontend: e.SHOP_SERVE_FRONTEND ?? e.NODE_ENV === 'production',
+    sentinel: {
+      enabled: e.SENTINEL_ENABLED ?? false,
+      endpoint: e.SENTINEL_ENDPOINT,
+      projectId: e.SENTINEL_PROJECT_ID,
+      apiKey: e.SENTINEL_API_KEY,
+      environment: e.SENTINEL_ENVIRONMENT,
+      flushIntervalMs: e.SENTINEL_FLUSH_INTERVAL_MS,
+      systemIntervalMs: e.SENTINEL_SYSTEM_INTERVAL_MS,
+      heartbeatIntervalMs: e.SENTINEL_HEARTBEAT_INTERVAL_MS,
+      spanSampleRate: e.SENTINEL_SPAN_SAMPLE_RATE,
+    },
   };
 }
 

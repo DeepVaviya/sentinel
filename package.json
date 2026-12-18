@@ -10,6 +10,7 @@
   },
   "workspaces": [
     "packages/shared",
+    "packages/monitoring-sdk",
     "ml",
     "backend",
     "frontend",
@@ -39,14 +40,20 @@
     "seed": "npm run seed --workspace backend --",
     "db:up": "docker compose up -d mongo",
     "db:down": "docker compose down",
+    "sdk:build": "npm run build --workspace @sentinel-ai/sdk",
+    "sdk:test": "npm run test --workspace @sentinel-ai/sdk",
+    "sdk:typecheck": "npm run typecheck --workspace @sentinel-ai/sdk",
+    "benchmark:sdk": "npm run sdk:build && node scripts/benchmark/sdk-overhead.mjs",
+    "monitor:setup": "npm run monitor:setup --workspace backend --",
+    "monitor:verify": "npm run monitor:verify --workspace backend",
     "dev:all": "node shopsphere/scripts/dev.mjs --with-sentinel",
     "shop:dev": "node shopsphere/scripts/dev.mjs",
     "shop:db:up": "docker compose -f shopsphere/docker-compose.yml up -d",
     "shop:db:down": "docker compose -f shopsphere/docker-compose.yml down",
     "shop:seed": "tsx shopsphere/scripts/seed.ts",
-    "shop:test": "npm run test --workspace @shopsphere/tests && npm run test --workspace @shopsphere/frontend",
-    "shop:build": "npm run build -w @shopsphere/auth-service -w @shopsphere/product-service -w @shopsphere/cart-service -w @shopsphere/order-service -w @shopsphere/payment-service -w @shopsphere/workers -w @shopsphere/gateway -w @shopsphere/frontend",
-    "shop:typecheck": "npm run typecheck -w @shopsphere/shared -w @shopsphere/auth-service -w @shopsphere/product-service -w @shopsphere/cart-service -w @shopsphere/order-service -w @shopsphere/payment-service -w @shopsphere/workers -w @shopsphere/gateway -w @shopsphere/frontend -w @shopsphere/tests"
+    "shop:test": "npm run sdk:build && npm run test --workspace @shopsphere/tests && npm run test --workspace @shopsphere/frontend",
+    "shop:build": "npm run sdk:build && npm run build -w @shopsphere/auth-service -w @shopsphere/product-service -w @shopsphere/cart-service -w @shopsphere/order-service -w @shopsphere/payment-service -w @shopsphere/workers -w @shopsphere/gateway -w @shopsphere/frontend",
+    "shop:typecheck": "npm run sdk:build && npm run typecheck -w @shopsphere/shared -w @shopsphere/auth-service -w @shopsphere/product-service -w @shopsphere/cart-service -w @shopsphere/order-service -w @shopsphere/payment-service -w @shopsphere/workers -w @shopsphere/gateway -w @shopsphere/frontend -w @shopsphere/tests"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

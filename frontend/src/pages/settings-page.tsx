@@ -33,6 +33,8 @@ const PERMISSION_LABELS: Record<Permission, string> = {
   'incident:acknowledge': 'Acknowledge incidents',
   'simulation:control': 'Start and stop simulations',
   'recovery:approve': 'Approve simulated recovery',
+  'integration:read': 'View SDK ingestion keys (masked)',
+  'integration:manage': 'Create, rotate and revoke ingestion keys',
 };
 
 function ProfileForm() {

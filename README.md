@@ -4,9 +4,12 @@
 
 Sentinel AI watches application telemetry, classifies abnormal behaviour with a trained model, opens incidents with supporting evidence, recommends an investigation, and closes the loop only after an operator approves a recovery and live predictions confirm it worked.
 
-> **Status: v0.2 + Phase 2 of 12.** Sentinel is a working MERN foundation. Its telemetry still comes from a built-in simulator and is labelled **SIMULATED DATA** throughout the UI, and recovery resets only the simulator.
+> **Status: v0.2 + Phases 2 and 3 of 12.** Sentinel has two strictly separate modes:
 >
-> Phase 2 adds **[ShopSphere](shopsphere/README.md)**, an independent multi-service e-commerce application (gateway, five services, BullMQ workers, MongoDB, Redis) that Sentinel will monitor from Phase 3. The two are not connected yet. See [ROADMAP.md](ROADMAP.md).
+> - **Simulation** (Phase 1): a built-in simulator. Its data is labelled **SIMULATED DATA**, and recovery resets only the simulator.
+> - **Live** (Phase 3): real telemetry from **[ShopSphere](shopsphere/README.md)** (Phase 2, an independent multi-service shop) collected by the `@sentinel-ai/sdk` package. Live incidents are **rule-based**. The synthetic ML model is not used on real telemetry, and nothing is recovered automatically.
+>
+> See [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -14,6 +17,7 @@ Sentinel AI watches application telemetry, classifies abnormal behaviour with a 
 
 - [Problem and solution](#problem-and-solution)
 - [ShopSphere (Phase 2)](#shopsphere-phase-2)
+- [Live monitoring (Phase 3)](#live-monitoring-phase-3)
 - [Features in v0.2](#features-in-v02)
 - [Architecture](#architecture)
 - [Technology stack](#technology-stack)
@@ -63,6 +67,31 @@ npm run dev:all      # Sentinel and ShopSphere together
 ```
 
 Every ShopSphere service already exposes `/health`, `/ready` and `/metrics`, and writes structured JSON logs with request and correlation IDs. This is the groundwork for the Phase 3 SDK. Details: [shopsphere/README.md](shopsphere/README.md), [architecture](shopsphere/docs/architecture.md), [API](shopsphere/docs/api.md), [environment](shopsphere/docs/environment.md).
+
+## Live monitoring (Phase 3)
+
+ShopSphere's gateway, five services and workers each run the [Sentinel SDK](packages/monitoring-sdk/README.md). The SDK sends batched, privacy-safe telemetry to Sentinel's ingestion API. That telemetry covers requests, latency percentiles, errors, process CPU and memory, MongoDB operations, Redis cache, BullMQ queues and request journeys. Sentinel shows it under **Live monitoring** in the sidebar:
+
+- Live Overview, Services, API Performance, Database, Cache & Queues, Error Explorer, Request Journey, Live Incidents and SDK Integrations.
+- The top bar always says **Source: Live** or **Source: Simulation**.
+
+Connect ShopSphere (both apps' databases running, Sentinel account created):
+
+```powershell
+npm run db:up; npm run shop:db:up                  # Sentinel Mongo 27018, ShopSphere Mongo 27019 + Redis 6380
+npm run monitor:setup -- --email <your Sentinel login email>   # creates project + key, fills empty values in shopsphere/.env
+npm run dev:all                                    # Sentinel 4000/5173 + ShopSphere 5000–5006/5174
+npm run monitor:verify                             # checks API, DB, key and which services registered
+```
+
+- The key is shown **masked**, and only its hash is stored in Sentinel. It lives in `shopsphere/.env`, which is git-ignored, and never in a browser bundle.
+- You can also create, rotate and revoke keys on the **SDK Integrations** page. A new key is shown once.
+- If Sentinel is stopped, ShopSphere keeps working: the SDK buffers within a bounded limit, then drops and counts events.
+
+Details:
+
+- [docs/live-monitoring.md](docs/live-monitoring.md): architecture, ingestion API, keys, status and rule thresholds, retention, privacy, troubleshooting.
+- [docs/sdk-benchmark.md](docs/sdk-benchmark.md): measured SDK overhead.
 
 ## Features in v0.2
 
@@ -200,6 +229,10 @@ All Sentinel variables are documented in [.env.example](.env.example). ShopSpher
 | `LOG_LEVEL`                                  | `info`                                        | Pino log level                                                       |
 | `SEED_OWNER_EMAIL/PASSWORD`, `SEED_VIEWER_*` | generated                                     | Seed credentials                                                     |
 | `MONGODB_URI_TEST`                           | `mongodb://127.0.0.1:27018`                   | MongoDB server used by tests (a fresh random database per test file) |
+| `TELEMETRY_BODY_LIMIT_KB` / `TELEMETRY_RATE_LIMIT_PER_MIN` | `1024` / `1200`                         | Ingestion body limit (after gzip) and per-key rate limit             |
+| `LIVE_*` (17 variables)                      | see `.env.example`                            | Live status thresholds, offline grace period and rule-based incident thresholds ([docs](docs/live-monitoring.md#service-status)) |
+
+ShopSphere's `SENTINEL_ENABLED`, `SENTINEL_ENDPOINT`, `SENTINEL_PROJECT_ID`, `SENTINEL_API_KEY` and `SENTINEL_ENVIRONMENT` live in `shopsphere/.env` (server-side only).
 
 ## Database setup
 
@@ -243,6 +276,10 @@ Run from the repository root.
 | `npm run shop:db:up` / `shop:db:down`                 | ShopSphere MongoDB (27019) and Redis (6380); volumes are kept                                  |
 | `npm run shop:seed` / `shop:dev`                      | Seed ShopSphere / run all ShopSphere processes                                                 |
 | `npm run shop:test` / `shop:build` / `shop:typecheck` | ShopSphere integration and unit tests / production bundles / type checks                       |
+| `npm run sdk:build` / `sdk:test` / `sdk:typecheck`    | Build (ESM + CJS + types), test and type-check `@sentinel-ai/sdk`                              |
+| `npm run monitor:setup -- --email <login>`            | Creates the ShopSphere project + ingestion key; fills **empty** `SENTINEL_*` values only (`--rotate` to replace) |
+| `npm run monitor:verify`                              | Checks Sentinel API/DB, the key, and which ShopSphere services have registered                 |
+| `npm run benchmark:sdk`                               | SDK overhead and resilience benchmark (local only)                                            |
 
 ## Using the Simulation Laboratory
 
@@ -306,7 +343,11 @@ All endpoints are under `/api/v1`. Successful responses return `{ "data": … }`
 | POST             | `/simulations/start`, `/simulations/stop`                             | developer+                  |
 | POST             | `/simulations/recover`                                                | developer+                  |
 
-Socket.IO events (`/socket.io`, cookie-authenticated): client sends `project:subscribe` / `project:unsubscribe`; server sends `metrics:sample`, `simulation:state`, `incident:created`, `incident:updated`, `incident:event`, `session:revoked`.
+| GET              | `/monitoring/{services,overview,metrics,endpoints,errors,database,cache,queues,requests,requests/:correlationId,incidents,incidents/:id,environments,thresholds}?projectId&environment&range` | viewer+ |
+| GET/POST         | `/projects/:id/ingestion-keys`, `POST …/:keyId/revoke`, `POST …/:keyId/rotate` | developer+ (list) / admin+ |
+| POST/GET         | `/telemetry/{register,heartbeat,batch}`, `/telemetry/verify`          | ingestion key (SDK only)    |
+
+Socket.IO events (`/socket.io`, cookie-authenticated): client sends `project:subscribe` / `project:unsubscribe`; server sends `metrics:sample`, `simulation:state`, `incident:created`, `incident:updated`, `incident:event`, `session:revoked`, and for live mode `live:telemetry`, `live:service`, `live:incident`.
 
 ## Testing
 
@@ -320,7 +361,9 @@ npm run build
 | Suite                           | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ml/tests` (8)                  | Reference classifications, probability sums, version stability, model validation, scenario-free prediction                                                                                                                                                                                                                                                                                                                                                                                            |
-| `backend/src/tests` (43)        | Registration, login, logout, session expiry and replay, CSRF, protected endpoints, validation, project CRUD, organization isolation, role permissions, ML inference and unavailable model, the full simulation lifecycle, duplicate incident prevention (app + DB index), concurrent tab starts, recovery verification, filters/pagination, dashboard aggregation, WebSocket auth, origin check, tenant isolation, reconnect resync, exactly-once delivery, logout revocation, security headers, CORS |
+| `backend/src/tests` (66)        | Registration, login, logout, session expiry and replay, CSRF, protected endpoints, validation, project CRUD, organization isolation, role permissions, ML inference and unavailable model, the full simulation lifecycle, duplicate incident prevention (app + DB index), concurrent tab starts, recovery verification, filters/pagination, dashboard aggregation, WebSocket auth, origin check, tenant isolation, reconnect resync, exactly-once delivery, logout revocation, security headers, CORS |
+| `backend/src/tests/live*.test.ts` (23 of the backend total) | Ingestion keys (hash-only, masked, revoke/rotate, roles), register/heartbeat/batch, gzip, dedup, validation, timestamp window, project isolation, real SDK → API, status and rule-based incidents (sustain, hysteresis, cooldown, no duplicates), live sockets |
+| `packages/monitoring-sdk/tests` (34) | Config validation, histograms, aggregators, batching, retry/backoff, bounded buffer, unauthorized stop, shutdown flush, privacy filters, middleware, Mongoose/Redis/BullMQ adapters |
 | `frontend/src/**/*.test.ts` (6) | Bounded chart buffers, formatting, role matrix                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (76 tests: 68 integration, 8 frontend unit); see [shopsphere/README.md](shopsphere/README.md#testing). UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
@@ -336,7 +379,12 @@ Each API test file uses its own randomly named database and drops it afterwards.
 
 ## Current limitations
 
-- All Sentinel telemetry is **simulated**. ShopSphere exists as a real application to monitor, but there is no SDK, OpenTelemetry or real-application ingestion yet (Phase 3).
+- Simulation mode is **simulated** by design. Live mode uses real ShopSphere telemetry, but:
+  - detection is rule-based only;
+  - there is no OpenTelemetry yet (Phase 4);
+  - percentiles come from histogram buckets (up to 25% high);
+  - rule state is held in memory in a single API process.
+- SDK overhead under CPU saturation is above the 5% target ([benchmark](docs/sdk-benchmark.md)).
 - Error rate is derived from simulated latency (timeouts above ~250 ms). The model doesn't use it.
 - The classifier is trained and evaluated on synthetic data from the same generator. It has no "unknown" class and handles single faults only.
 - Organization invitations and member management are not implemented (memberships exist in the data model, and the seed adds a viewer to demonstrate roles).
@@ -346,7 +394,7 @@ Each API test file uses its own randomly named database and drops it afterwards.
 
 ## Roadmap
 
-Phases 1 and 2 are complete. Next comes **Phase 3: the Sentinel monitoring SDK**: telemetry ingestion with hashed API keys, a live mode, and service, API, database, cache/queue, error and request-journey views built from ShopSphere's real telemetry. The full plan is in [ROADMAP.md](ROADMAP.md).
+Phases 1 and 2 are complete. Phase 3 (the SDK and live monitoring) is implemented. Next comes **Phase 4: OpenTelemetry**, adding traces, log explorer and distributed traces on top of the Phase 3 correlation ids. The full plan is in [ROADMAP.md](ROADMAP.md).
 
 ---
 
