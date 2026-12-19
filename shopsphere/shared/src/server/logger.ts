@@ -1,3 +1,4 @@
+import { traceFields } from './observability.js';
 import { createRequire } from 'node:module';
 import pino, { type DestinationStream, type Logger } from 'pino';
 
@@ -31,7 +32,12 @@ function prettyTransport(enabled: boolean) {
     createRequire(import.meta.url).resolve('pino-pretty');
     return {
       target: 'pino-pretty',
-      options: { colorize: true, translateTime: 'HH:MM:ss', ignore: 'pid,hostname,service,version', singleLine: true },
+      options: {
+        colorize: true,
+        translateTime: 'HH:MM:ss',
+        ignore: 'pid,hostname,service,version',
+        singleLine: true,
+      },
     };
   } catch {
     return undefined;
@@ -48,6 +54,7 @@ export function createLogger(opts: {
 }): Logger {
   const options = {
     level: opts.level,
+    mixin: () => traceFields(),
     base: { service: opts.service, version: opts.version },
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label: string) => ({ level: label }) },

@@ -1,3 +1,5 @@
+import { useSession } from '@/hooks/session';
+import { Reviews } from '@/components/reviews';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -80,6 +82,7 @@ function DetailSkeleton() {
 export default function ProductPage() {
   const { slug = '' } = useParams();
   const navigate = useNavigate();
+  const { user } = useSession();
   const product = useQuery({
     queryKey: keys.product(slug),
     queryFn: () => api<Product>(`/products/${slug}`),
@@ -117,7 +120,7 @@ export default function ProductPage() {
   const category = categories.data?.items.find((c) => c.slug === p.category);
   const inCart = cart.data?.items.find((l) => l.productId === p.id)?.quantity ?? 0;
   const maxQty = Math.max(1, Math.min(MAX_QTY_PER_ITEM - inCart, p.stock - inCart));
-  const canAdd = p.stock > 0 && inCart < Math.min(MAX_QTY_PER_ITEM, p.stock);
+  const canAdd = user?.role !== 'admin' && p.stock > 0 && inCart < Math.min(MAX_QTY_PER_ITEM, p.stock);
 
   const addToCart = (goToCart: boolean) => {
     if (!requireLogin()) return;
@@ -208,6 +211,11 @@ export default function ProductPage() {
           <h1 className="mt-2 font-display text-4xl leading-tight text-ink sm:text-5xl">{p.name}</h1>
           <div className="mt-3">
             <Rating rating={p.rating} count={p.ratingCount} />
+            {p.demoRating && (
+              <p className="text-xs text-muted">
+                Demo rating {p.demoRating.rating.toFixed(1)} ★ · excluded from verified reviews
+              </p>
+            )}
           </div>
           <div className="mt-6">
             <Price price={p.price} mrp={p.mrp} size="lg" />
@@ -227,7 +235,13 @@ export default function ProductPage() {
               onClick={() => addToCart(false)}
               className="flex-1 sm:flex-none"
             >
-              {p.stock <= 0 ? 'Out of stock' : canAdd ? 'Add to cart' : 'Limit reached'}
+              {user?.role === 'admin'
+                ? 'Admin preview'
+                : p.stock <= 0
+                  ? 'Out of stock'
+                  : canAdd
+                    ? 'Add to cart'
+                    : 'Limit reached'}
             </Button>
             {canAdd ? (
               <Button
@@ -290,6 +304,7 @@ export default function ProductPage() {
         </div>
       </div>
 
+      <Reviews key={p.id} productId={p.id} />
       <section className="mt-24">
         <h2 className="mb-2 font-display text-3xl text-ink sm:text-4xl">You may also like</h2>
         <p className="mb-7 text-sm text-muted">Similar by category, tags and price.</p>

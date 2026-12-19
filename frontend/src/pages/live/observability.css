@@ -1,0 +1,103 @@
+.obs {
+  font-size: 13px;
+  color: var(--color-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.obs-block {
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-card);
+  margin: 0 0 16px;
+}
+.obs header,
+.obs form {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.obs form {
+  align-items: end;
+}
+.obs input,
+.obs select,
+.obs button {
+  display: block;
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--color-fg);
+  max-width: 100%;
+}
+.obs label {
+  min-width: 0;
+}
+.obs input,
+.obs select {
+  margin-top: 5px;
+  max-width: min(220px, 68vw);
+}
+.obs input[type='number'] {
+  width: 100px;
+}
+.obs button,
+.obs summary {
+  cursor: pointer;
+}
+.obs button:disabled {
+  opacity: 0.45;
+}
+.obs a,
+.obs button:hover {
+  color: var(--color-accent);
+}
+.obs a:hover {
+  text-decoration: underline;
+}
+.obs strong,
+.obs h3 {
+  font-weight: 550;
+  color: var(--color-fg);
+  font-size: 15px;
+}
+.obs h2 {
+  font-size: 22px;
+  margin: 8px 0;
+}
+.obs table {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+.obs th,
+.obs td,
+.obs article,
+.obs summary {
+  border-bottom: 1px solid var(--color-border);
+  padding: 10px 8px;
+}
+.obs pre {
+  white-space: pre-wrap;
+  background: var(--color-bg-2);
+  padding: 12px;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+.obs-scale {
+  background: repeating-linear-gradient(to right, var(--color-border) 0 1px, transparent 1px 25%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .obs-flow {
+    stroke-dasharray: 7 6;
+    animation: obs-flow 1.8s linear infinite;
+  }
+}
+@keyframes obs-flow {
+  to {
+    stroke-dashoffset: -26;
+  }
+}

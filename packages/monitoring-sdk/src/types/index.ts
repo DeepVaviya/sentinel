@@ -54,9 +54,10 @@ export type ResolvedConfig = Required<Omit<SentinelConfig, 'onDiagnostic' | 'ser
   onDiagnostic?: SentinelConfig['onDiagnostic'];
 };
 
-export type ConnectionState = 'disabled' | 'connecting' | 'connected' | 'degraded' | 'offline' | 'unauthorized';
+export type ConnectionState =
+  'disabled' | 'connecting' | 'connected' | 'degraded' | 'offline' | 'unauthorized';
 
-export interface SdkStatus {
+export interface SdkStatus extends SdkCounters {
   state: ConnectionState;
   enabled: boolean;
   registered: boolean;
@@ -72,6 +73,8 @@ export interface SdkStatus {
 
 /** Correlation context for one unit of work (request or job). */
 export interface TelemetryContext {
+  traceId?: string;
+  spanId?: string;
   correlationId?: string;
   requestId?: string;
   parentRequestId?: string;
@@ -204,6 +207,8 @@ export interface ErrorEvent {
   method?: string;
   route?: string;
   requestId?: string;
+  traceId?: string;
+  spanId?: string;
   correlationId?: string;
 }
 
@@ -215,6 +220,8 @@ export interface LogEvent {
   message: string;
   fields?: Record<string, string | number | boolean | null>;
   requestId?: string;
+  traceId?: string;
+  spanId?: string;
   correlationId?: string;
 }
 
@@ -233,9 +240,18 @@ export interface SpanEvent {
   parentRequestId?: string;
 }
 
-export type TelemetryEvent = SystemEvent | HttpEvent | DbEvent | CacheEvent | QueueEvent | ErrorEvent | LogEvent | SpanEvent;
+export type TelemetryEvent =
+  SystemEvent | HttpEvent | DbEvent | CacheEvent | QueueEvent | ErrorEvent | LogEvent | SpanEvent;
 
 export interface SdkCounters {
+  capacity?: number;
+  overflow?: number;
+  lastDelivery?: string | null;
+  retrying?: boolean;
+  lastDrop?: string | null;
+  lastCause?: string;
+  recentDrops?: number;
+  probe?: { at: string; ok: boolean; ms: number };
   droppedEvents: number;
   failedBatches: number;
   retries: number;

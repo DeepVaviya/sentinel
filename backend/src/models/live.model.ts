@@ -64,6 +64,7 @@ const instanceSchema = new Schema(
     version: String,
     startedAt: Date,
     lastSeenAt: Date,
+    drops: Number,
     system: { type: systemSnapshotSchema, default: null },
   },
   { _id: false },
@@ -82,7 +83,17 @@ const monitoredServiceSchema = new Schema(
     firstSeenAt: { type: Date, required: true },
     lastHeartbeatAt: { type: Date, default: null },
     lastTelemetryAt: { type: Date, default: null },
+    probe: { at: Date, ok: Boolean, ms: Number },
     sdk: {
+      capacity: Number,
+      overflow: Number,
+      retrying: Boolean,
+      lastDelivery: Date,
+      lastDrop: Date,
+      lastCause: String,
+      recentDrops: Number,
+      reportedAt: Date,
+      instanceId: String,
       name: String,
       version: String,
       droppedEvents: { type: Number, default: 0 },
@@ -182,6 +193,8 @@ const telemetryErrorSchema = new Schema(
     method: { type: String, default: null },
     route: { type: String, default: null },
     requestId: { type: String, default: null },
+    traceId: String,
+    spanId: String,
     correlationId: { type: String, default: null },
     fields: { type: Schema.Types.Mixed, default: null },
     fingerprint: { type: String, required: true },
@@ -189,9 +202,13 @@ const telemetryErrorSchema = new Schema(
   },
   { versionKey: false },
 );
+telemetryErrorSchema.index({ project: 1, traceId: 1, ts: -1 }, { sparse: true });
 telemetryErrorSchema.index({ project: 1, eventId: 1 }, { unique: true });
 telemetryErrorSchema.index({ project: 1, environment: 1, ts: -1 });
-telemetryErrorSchema.index({ project: 1, correlationId: 1 }, { partialFilterExpression: { correlationId: { $type: 'string' } } });
+telemetryErrorSchema.index(
+  { project: 1, correlationId: 1 },
+  { partialFilterExpression: { correlationId: { $type: 'string' } } },
+);
 telemetryErrorSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
 export const TelemetryError = model('TelemetryError', telemetryErrorSchema);
 
@@ -264,6 +281,8 @@ const liveIncidentSchema = new Schema(
     unit: { type: String, required: true },
     peakValue: { type: Number, required: true },
     lastValue: { type: Number, required: true },
+    recovery: { healthy: Number, required: Number, state: String, reason: String, sampleAt: Date },
+    contextSnapshot: Schema.Types.Mixed,
     evidence: { type: [{ ts: Date, value: Number, samples: Number, _id: false }], default: [] },
     timeline: { type: [{ ts: Date, type: { type: String }, message: String, _id: false }], default: [] },
   },

@@ -109,12 +109,16 @@ function AccountMenu() {
               <p className="truncate text-xs text-subtle">{user.email}</p>
             </div>
             <div className="my-1 h-px bg-line" />
-            <Link role="menuitem" to="/account" className={item}>
-              <User className="size-4" /> Profile & addresses
-            </Link>
-            <Link role="menuitem" to="/orders" className={item}>
-              <Package className="size-4" /> Orders
-            </Link>
+            {user.role === 'customer' && (
+              <>
+                <Link role="menuitem" to="/account" className={item}>
+                  <User className="size-4" /> Profile & addresses
+                </Link>
+                <Link role="menuitem" to="/orders" className={item}>
+                  <Package className="size-4" /> Orders
+                </Link>
+              </>
+            )}
             {user.role === 'admin' ? (
               <Link role="menuitem" to="/admin" className={item}>
                 <LayoutDashboard className="size-4" /> Admin dashboard
@@ -201,15 +205,19 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
               </p>
               {user ? (
                 <>
-                  <Link to="/account" className={link}>
-                    Profile & addresses
-                  </Link>
-                  <Link to="/orders" className={link}>
-                    Orders
-                  </Link>
-                  <Link to="/wishlist" className={link}>
-                    Wishlist
-                  </Link>
+                  {user.role === 'customer' && (
+                    <>
+                      <Link to="/account" className={link}>
+                        Profile & addresses
+                      </Link>
+                      <Link to="/orders" className={link}>
+                        Orders
+                      </Link>
+                      <Link to="/wishlist" className={link}>
+                        Wishlist
+                      </Link>
+                    </>
+                  )}
                   {user.role === 'admin' ? (
                     <Link to="/admin" className={link}>
                       Admin dashboard
@@ -273,7 +281,7 @@ function Header() {
           <NavLink to="/categories" className={nav}>
             Categories
           </NavLink>
-          {user ? (
+          {user?.role === 'customer' ? (
             <NavLink to="/orders" className={nav}>
               Orders
             </NavLink>
@@ -284,7 +292,7 @@ function Header() {
           <Link to="/search" className="rounded-full p-2 hover:bg-sand md:hidden" aria-label="Search">
             <Search className="size-5" />
           </Link>
-          {user ? (
+          {user?.role === 'customer' ? (
             <Link
               to="/wishlist"
               className="hidden rounded-full p-2 hover:bg-sand sm:block"
@@ -293,26 +301,28 @@ function Header() {
               <Heart className="size-5" />
             </Link>
           ) : null}
-          <Link
-            to="/cart"
-            className="relative rounded-full p-2 hover:bg-sand"
-            aria-label={`Cart, ${count} items`}
-          >
-            <ShoppingBag className="size-5" />
-            <AnimatePresence>
-              {count > 0 ? (
-                <motion.span
-                  key={count}
-                  initial={{ scale: 0.4, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.4, opacity: 0 }}
-                  className="tabular absolute -top-0.5 -right-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-white"
-                >
-                  {count > 99 ? '99+' : count}
-                </motion.span>
-              ) : null}
-            </AnimatePresence>
-          </Link>
+          {user?.role !== 'admin' && (
+            <Link
+              to="/cart"
+              className="relative rounded-full p-2 hover:bg-sand"
+              aria-label={`Cart, ${count} items`}
+            >
+              <ShoppingBag className="size-5" />
+              <AnimatePresence>
+                {count > 0 ? (
+                  <motion.span
+                    key={count}
+                    initial={{ scale: 0.4, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.4, opacity: 0 }}
+                    className="tabular absolute -top-0.5 -right-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-white"
+                  >
+                    {count > 99 ? '99+' : count}
+                  </motion.span>
+                ) : null}
+              </AnimatePresence>
+            </Link>
+          )}
           <AccountMenu />
         </div>
       </div>
@@ -414,6 +424,7 @@ export function RequireAuth({ children, admin }: { children: ReactNode; admin?: 
   if (isLoading) return <FullPageSpinner />;
   if (!user)
     return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  if (!admin && user.role === 'admin') return <Navigate to="/admin" replace />;
   if (admin && user.role !== 'admin') return <Navigate to="/" replace />;
   return <>{children}</>;
 }

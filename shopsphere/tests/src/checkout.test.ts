@@ -92,6 +92,7 @@ describe('checkout', () => {
     expect(await productState(stack, p[0]!.id)).toEqual(before);
 
     const retried = await s.post(`/api/orders/${failed.body.order.id}/retry-payment`, {
+      quote: (await s.get('/api/cart')).body.quote,
       paymentMethod: 'card',
       simulatedOutcome: 'success',
     });

@@ -18,7 +18,11 @@ export const COMPENSATION_ACTIONS = ['release', 'restock', 'refund', 'collect'] 
 
 export function createOrderModels(conn: Connection, instrument: Instrument = (s) => s) {
   const addressSchema = new Schema(
-    { userId: { type: String, required: true, index: true }, ...addressFields, isDefault: { type: Boolean, default: false } },
+    {
+      userId: { type: String, required: true, index: true },
+      ...addressFields,
+      isDefault: { type: Boolean, default: false },
+    },
     { timestamps: true },
   );
 
@@ -61,7 +65,12 @@ export function createOrderModels(conn: Connection, instrument: Instrument = (s)
       statusHistory: {
         type: [
           new Schema(
-            { status: String, at: Date, note: String, actor: { type: String, enum: ['customer', 'admin', 'system'] } },
+            {
+              status: String,
+              at: Date,
+              note: String,
+              actor: { type: String, enum: ['customer', 'admin', 'system'] },
+            },
             { _id: false },
           ),
         ],
@@ -80,8 +89,22 @@ export function createOrderModels(conn: Connection, instrument: Instrument = (s)
       cancelReason: { type: String, default: null },
       /** Compensating actions that failed (a service was down) and are retried by reconciliation. */
       pendingCompensation: {
-        type: [new Schema({ action: { type: String, enum: COMPENSATION_ACTIONS }, ref: String, at: Date }, { _id: false })],
+        type: [
+          new Schema(
+            { action: { type: String, enum: COMPENSATION_ACTIONS }, ref: String, at: Date },
+            { _id: false },
+          ),
+        ],
         default: [],
+      },
+      pendingNotifications: {
+        type: [new Schema({ template: String, dedupe: String, vars: Schema.Types.Mixed }, { _id: false })],
+        default: undefined,
+      },
+      deliveryPending: Boolean,
+      cartCleanup: {
+        type: [new Schema({ productId: String, lineKey: String, through: Number }, { _id: false })],
+        default: undefined,
       },
       followUps: {
         queued: { type: Boolean, default: false },
@@ -99,7 +122,10 @@ export function createOrderModels(conn: Connection, instrument: Instrument = (s)
   orderSchema.index({ status: 1, updatedAt: 1 });
   orderSchema.index({ createdAt: -1 });
 
-  const counterSchema = new Schema({ _id: { type: String, required: true }, seq: { type: Number, default: 0 } });
+  const counterSchema = new Schema({
+    _id: { type: String, required: true },
+    seq: { type: Number, default: 0 },
+  });
 
   return {
     Address: conn.model('Address', instrument(addressSchema)),

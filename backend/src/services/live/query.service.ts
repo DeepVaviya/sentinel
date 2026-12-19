@@ -21,7 +21,15 @@ import {
   type ServiceStatus,
 } from '@sentinel/shared';
 import { env } from '../../config/env.js';
-import { LiveIncident, MetricRollup, MonitoredService, Project, RequestSpan, TelemetryError, type LiveIncidentDoc } from '../../models/index.js';
+import {
+  LiveIncident,
+  MetricRollup,
+  MonitoredService,
+  Project,
+  RequestSpan,
+  TelemetryError,
+  type LiveIncidentDoc,
+} from '../../models/index.js';
 import { notFound } from '../../utils/http-error.js';
 import { Agg, rangeWindow, round, stepSeries, type RollupLike } from './rollup.js';
 
@@ -42,7 +50,9 @@ async function loadServices(projectId: Types.ObjectId, environment?: LiveEnviron
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 const pct = (num: number, den: number) => (den > 0 ? round((num / den) * 100) : 0);
 
-export function toLiveIncidentDTO(doc: LiveIncidentDoc | (Record<string, unknown> & { _id: Types.ObjectId })): LiveIncidentDTO {
+export function toLiveIncidentDTO(
+  doc: LiveIncidentDoc | (Record<string, unknown> & { _id: Types.ObjectId }),
+): LiveIncidentDTO {
   const d = doc as unknown as {
     _id: Types.ObjectId;
     project: Types.ObjectId;
@@ -59,6 +69,12 @@ export function toLiveIncidentDTO(doc: LiveIncidentDoc | (Record<string, unknown
     unit: string;
     peakValue: number;
     lastValue: number;
+    recovery?: {
+      healthy?: number | null;
+      required?: number | null;
+      state?: string | null;
+      reason?: string | null;
+    } | null;
     evidence: Array<{ ts: Date; value: number; samples: number }>;
     timeline: Array<{ ts: Date; type: 'opened' | 'updated' | 'resolved'; message: string }>;
   };
@@ -81,8 +97,24 @@ export function toLiveIncidentDTO(doc: LiveIncidentDoc | (Record<string, unknown
     unit: d.unit,
     peakValue: d.peakValue,
     lastValue: d.lastValue,
-    evidence: (d.evidence ?? []).map((e) => ({ ts: new Date(e.ts).toISOString(), value: e.value, samples: e.samples })),
-    timeline: (d.timeline ?? []).map((t) => ({ ts: new Date(t.ts).toISOString(), type: t.type, message: t.message })),
+    recovery: d.recovery?.state
+      ? {
+          state: d.recovery.state,
+          reason: d.recovery.reason ?? '',
+          healthy: d.recovery.healthy ?? 0,
+          required: d.recovery.required ?? 0,
+        }
+      : undefined,
+    evidence: (d.evidence ?? []).map((e) => ({
+      ts: new Date(e.ts).toISOString(),
+      value: e.value,
+      samples: e.samples,
+    })),
+    timeline: (d.timeline ?? []).map((t) => ({
+      ts: new Date(t.ts).toISOString(),
+      type: t.type,
+      message: t.message,
+    })),
   };
 }
 
@@ -92,12 +124,21 @@ export class LiveQueryService {
 
   private async project(organizationId: string, projectId: string) {
     if (!Types.ObjectId.isValid(projectId)) throw notFound('Project');
-    const p = await Project.findOne({ _id: projectId, organization: organizationId }).select('_id name').lean();
+    const p = await Project.findOne({ _id: projectId, organization: organizationId })
+      .select('_id name')
+      .lean();
     if (!p) throw notFound('Project');
     return p._id;
   }
 
-  private rollups(projectId: Types.ObjectId, q: LiveQuery, kinds: string[], from: number, res: string, extra: Record<string, unknown> = {}) {
+  private rollups(
+    projectId: Types.ObjectId,
+    q: LiveQuery,
+    kinds: string[],
+    from: number,
+    res: string,
+    extra: Record<string, unknown> = {},
+  ) {
     const filter: Record<string, unknown> = {
       project: projectId,
       res,
@@ -117,12 +158,20 @@ export class LiveQueryService {
     const last = Math.max(s.lastHeartbeatAt?.getTime() ?? 0, s.lastTelemetryAt?.getTime() ?? 0);
     if (!last) return { status: 'UNKNOWN', reason: 'No heartbeat received yet' };
     if (now - last > env.live.offlineAfterMs) {
-      return { status: 'OFFLINE', reason: `No heartbeat or telemetry for ${Math.round((now - last) / 1000)} s` };
+      return {
+        status: 'OFFLINE',
+        reason: `No heartbeat or telemetry for ${Math.round((now - last) / 1000)} s`,
+      };
     }
     return { status: (s.status as ServiceStatus) ?? 'UNKNOWN', reason: s.statusReason ?? '' };
   }
 
-  private serviceDTO(s: ServiceLean, now: number, http: Agg | undefined, rangeSec: number): MonitoredServiceDTO {
+  private serviceDTO(
+    s: ServiceLean,
+    now: number,
+    http: Agg | undefined,
+    rangeSec: number,
+  ): MonitoredServiceDTO {
     const { status, reason } = this.effectiveStatus(s, now);
     const lat = http?.latency();
     return {
@@ -143,6 +192,17 @@ export class LiveQueryService {
         failedBatches: s.sdk?.failedBatches ?? 0,
         retries: s.sdk?.retries ?? 0,
         buffered: s.sdk?.buffered ?? 0,
+        capacity: s.sdk?.capacity ?? null,
+        overflow: s.sdk?.overflow ?? 0,
+        retrying: !!s.sdk?.retrying,
+        lastDelivery: iso(s.sdk?.lastDelivery),
+        lastDrop: iso(s.sdk?.lastDrop),
+        lastCause: s.sdk?.lastCause ?? null,
+        recentDrops: s.sdk?.lastDrop && now - s.sdk.lastDrop.getTime() < 60000 ? (s.sdk.recentDrops ?? 0) : 0,
+        historicalDrops: (s.instances ?? []).reduce(
+          (sum, i) => sum + (i.instanceId !== s.sdk?.instanceId ? (i.drops ?? 0) : 0),
+          0,
+        ),
       },
       instances: (s.instances ?? []).map((i) => ({
         instanceId: i.instanceId,
@@ -198,7 +258,9 @@ export class LiveQueryService {
       if (!byService.has(k)) byService.set(k, new Agg());
       byService.get(k)!.add(d);
     }
-    return services.map((s) => this.serviceDTO(s, now, byService.get(`${s.environment}|${s.name}`), w.rangeMs / 1000));
+    return services.map((s) =>
+      this.serviceDTO(s, now, byService.get(`${s.environment}|${s.name}`), w.rangeMs / 1000),
+    );
   }
 
   async overview(organizationId: string, q: LiveQuery): Promise<LiveOverviewDTO> {
@@ -209,7 +271,11 @@ export class LiveQueryService {
       loadServices(pid, q.environment, q.service),
       this.rollups(pid, q, ['http', 'db', 'cache', 'system'], w.from, w.res, { key: '_total' }),
       MonitoredService.distinct('environment', { project: pid }),
-      LiveIncident.countDocuments({ project: pid, status: 'open', ...(q.environment ? { environment: q.environment } : {}) }),
+      LiveIncident.countDocuments({
+        project: pid,
+        status: 'open',
+        ...(q.environment ? { environment: q.environment } : {}),
+      }),
     ]);
     const http = docs.filter((d) => d.kind === 'http');
     const system = docs.filter((d) => d.kind === 'system');
@@ -238,7 +304,11 @@ export class LiveQueryService {
         if (i.system?.rssBytes) rss = (rss ?? 0) + i.system.rssBytes;
         if (i.system?.heapUsedBytes) heap = (heap ?? 0) + i.system.heapUsedBytes;
       }
-      lastTelemetry = Math.max(lastTelemetry, s.lastTelemetryAt?.getTime() ?? 0, s.lastHeartbeatAt?.getTime() ?? 0);
+      lastTelemetry = Math.max(
+        lastTelemetry,
+        s.lastTelemetryAt?.getTime() ?? 0,
+        s.lastHeartbeatAt?.getTime() ?? 0,
+      );
       sdk.droppedEvents += s.sdk?.droppedEvents ?? 0;
       sdk.failedBatches += s.sdk?.failedBatches ?? 0;
       sdk.retries += s.sdk?.retries ?? 0;
@@ -276,7 +346,13 @@ export class LiveQueryService {
         rssTotalBytes: rss,
         heapUsedTotalBytes: heap,
       },
-      db: { operations: dbAgg.c, avgMs: dbLat.avgMs, p95Ms: dbLat.p95Ms, errors: dbAgg.val('err'), slow: dbAgg.val('slow') },
+      db: {
+        operations: dbAgg.c,
+        avgMs: dbLat.avgMs,
+        p95Ms: dbLat.p95Ms,
+        errors: dbAgg.val('err'),
+        slow: dbAgg.val('slow'),
+      },
       cache: { hits, misses, hitRatioPct: hits + misses > 0 ? pct(hits, hits + misses) : null },
       queues,
       sdk,
@@ -286,8 +362,12 @@ export class LiveQueryService {
         rps: stepSeries(http, w.from, now, w.stepMs, (a, step) => a.c / (step / 1000), 0),
         p95Ms: stepSeries(http, w.from, now, w.stepMs, (a) => (a.c ? a.latency().p95Ms : null)),
         errorRatePct: stepSeries(http, w.from, now, w.stepMs, (a) => (a.c ? pct(a.val('s5'), a.c) : null)),
-        cpuPct: stepSeries(system, w.from, now, w.stepMs, (a) => (a.val('n') ? a.val('cpu') / a.val('n') : null)),
-        rssMb: stepSeries(system, w.from, now, w.stepMs, (a) => (a.val('n') ? a.val('rss') / a.val('n') / MB : null)),
+        cpuPct: stepSeries(system, w.from, now, w.stepMs, (a) =>
+          a.val('n') ? a.val('cpu') / a.val('n') : null,
+        ),
+        rssMb: stepSeries(system, w.from, now, w.stepMs, (a) =>
+          a.val('n') ? a.val('rss') / a.val('n') / MB : null,
+        ),
       },
     };
   }
@@ -302,7 +382,10 @@ export class LiveQueryService {
       if (!byService.has(d.service)) byService.set(d.service, []);
       byService.get(d.service)!.push(d);
     }
-    const avg = (field: string, div = 1) => (a: Agg) => (a.val('n') ? a.val(field) / a.val('n') / div : null);
+    const avg =
+      (field: string, div = 1) =>
+      (a: Agg) =>
+        a.val('n') ? a.val(field) / a.val('n') / div : null;
     return {
       source: 'LIVE',
       range: q.range,
@@ -347,7 +430,9 @@ export class LiveQueryService {
         status5xx: agg.val('s5'),
         aborted: agg.val('ab'),
         errorRatePct: pct(agg.val('s5'), agg.c),
-        ...(({ avgMs, p50Ms, p95Ms, p99Ms, maxMs }) => ({ avgMs, p50Ms, p95Ms, p99Ms, maxMs }))(agg.latency()),
+        ...(({ avgMs, p50Ms, p95Ms, p99Ms, maxMs }) => ({ avgMs, p50Ms, p95Ms, p99Ms, maxMs }))(
+          agg.latency(),
+        ),
       };
     });
     endpoints.sort((a, b) => b.requests - a.requests);
@@ -356,7 +441,10 @@ export class LiveQueryService {
       range: q.range,
       endpoints: endpoints.slice(0, 300),
       busiest: endpoints.slice(0, 5),
-      slowest: [...endpoints].filter((e) => e.requests >= 5).sort((a, b) => b.p95Ms - a.p95Ms).slice(0, 5),
+      slowest: [...endpoints]
+        .filter((e) => e.requests >= 5)
+        .sort((a, b) => b.p95Ms - a.p95Ms)
+        .slice(0, 5),
       series: {
         stepSec: w.stepMs / 1000,
         rps: stepSeries(totals, w.from, now, w.stepMs, (a, step) => a.c / (step / 1000), 0),
@@ -373,7 +461,10 @@ export class LiveQueryService {
     const pid = await this.project(organizationId, q.projectId);
     const now = this.clock();
     const w = rangeWindow(q.range, now);
-    const [docs, services] = await Promise.all([this.rollups(pid, q, ['db'], w.from, w.res), loadServices(pid, q.environment, q.service)]);
+    const [docs, services] = await Promise.all([
+      this.rollups(pid, q, ['db'], w.from, w.res),
+      loadServices(pid, q.environment, q.service),
+    ]);
     const totals = docs.filter((d) => d.key === '_total');
     const total = new Agg();
     totals.forEach((d) => total.add(d));
@@ -388,7 +479,13 @@ export class LiveQueryService {
     return {
       source: 'LIVE',
       range: q.range,
-      totals: { operations: total.c, errors: total.val('err'), slow: total.val('slow'), avgMs: tl.avgMs, p95Ms: tl.p95Ms },
+      totals: {
+        operations: total.c,
+        errors: total.val('err'),
+        slow: total.val('slow'),
+        avgMs: tl.avgMs,
+        p95Ms: tl.p95Ms,
+      },
       operations: [...groups.values()]
         .map(({ service, key, agg }) => {
           const dot = key.lastIndexOf('.');
@@ -407,7 +504,9 @@ export class LiveQueryService {
         })
         .sort((a, b) => b.p95Ms - a.p95Ms)
         .slice(0, 300),
-      connections: services.filter((s) => s.db?.state).map((s) => ({ service: s.name, state: s.db!.state!, poolSize: s.db!.poolSize ?? null })),
+      connections: services
+        .filter((s) => s.db?.state)
+        .map((s) => ({ service: s.name, state: s.db!.state!, poolSize: s.db!.poolSize ?? null })),
       series: {
         stepSec: w.stepMs / 1000,
         ops: stepSeries(totals, w.from, now, w.stepMs, (a, step) => a.c / (step / 1000), 0),
@@ -421,7 +520,10 @@ export class LiveQueryService {
     const pid = await this.project(organizationId, q.projectId);
     const now = this.clock();
     const w = rangeWindow(q.range, now);
-    const [docs, services] = await Promise.all([this.rollups(pid, q, ['cache'], w.from, w.res), loadServices(pid, q.environment, q.service)]);
+    const [docs, services] = await Promise.all([
+      this.rollups(pid, q, ['cache'], w.from, w.res),
+      loadServices(pid, q.environment, q.service),
+    ]);
     const total = new Agg();
     docs.forEach((d) => total.add(d));
     const per = new Map<string, Agg>();
@@ -438,10 +540,24 @@ export class LiveQueryService {
     return {
       source: 'LIVE',
       range: q.range,
-      totals: { hits: total.val('hits'), misses: total.val('misses'), hitRatioPct: ratio(total), errors: total.val('err'), commands: total.c, avgMs: tl.avgMs, p95Ms: tl.p95Ms },
+      totals: {
+        hits: total.val('hits'),
+        misses: total.val('misses'),
+        hitRatioPct: ratio(total),
+        errors: total.val('err'),
+        commands: total.c,
+        avgMs: tl.avgMs,
+        p95Ms: tl.p95Ms,
+      },
       services: [...names].sort().map((name) => {
         const a = per.get(name) ?? new Agg();
-        return { service: name, hits: a.val('hits'), misses: a.val('misses'), hitRatioPct: ratio(a), state: services.find((s) => s.name === name)?.cache?.state ?? 'unknown' };
+        return {
+          service: name,
+          hits: a.val('hits'),
+          misses: a.val('misses'),
+          hitRatioPct: ratio(a),
+          state: services.find((s) => s.name === name)?.cache?.state ?? 'unknown',
+        };
       }),
       series: {
         stepSec: w.stepMs / 1000,
@@ -455,7 +571,10 @@ export class LiveQueryService {
     const pid = await this.project(organizationId, q.projectId);
     const now = this.clock();
     const w = rangeWindow(q.range, now);
-    const [docs, services] = await Promise.all([this.rollups(pid, q, ['queue', 'job'], w.from, w.res), loadServices(pid, q.environment, q.service)]);
+    const [docs, services] = await Promise.all([
+      this.rollups(pid, q, ['queue', 'job'], w.from, w.res),
+      loadServices(pid, q.environment, q.service),
+    ]);
     const jobs = new Map<string, Agg>();
     const gauges = new Map<string, RollupDoc[]>();
     for (const d of docs) {
@@ -468,7 +587,8 @@ export class LiveQueryService {
       }
     }
     const snapshots = new Map<string, { service: string; q: NonNullable<ServiceLean['queues']>[number] }>();
-    for (const s of services) for (const qu of s.queues ?? []) if (qu.name) snapshots.set(qu.name, { service: s.name, q: qu });
+    for (const s of services)
+      for (const qu of s.queues ?? []) if (qu.name) snapshots.set(qu.name, { service: s.name, q: qu });
     const names = new Set([...snapshots.keys(), ...jobs.keys(), ...gauges.keys()]);
     return {
       source: 'LIVE',
@@ -487,20 +607,31 @@ export class LiveQueryService {
           completed: snap?.q.completed ?? 0,
           oldestWaitingAgeMs: snap?.q.oldestWaitingAgeMs ?? null,
           observedAt: iso(snap?.q.at),
-          jobs: { completed: j.val('ok'), failed: j.val('fail'), retried: j.val('retry'), avgMs: l.avgMs, p95Ms: l.p95Ms },
+          jobs: {
+            completed: j.val('ok'),
+            failed: j.val('fail'),
+            retried: j.val('retry'),
+            avgMs: l.avgMs,
+            p95Ms: l.p95Ms,
+          },
         };
       }),
       series: {
         stepSec: w.stepMs / 1000,
-        backlog: [...gauges.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([queue, list]) => ({
-          queue,
-          points: stepSeries(list, w.from, now, w.stepMs, (a) => (a.m.waiting ?? null)),
-        })),
+        backlog: [...gauges.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([queue, list]) => ({
+            queue,
+            points: stepSeries(list, w.from, now, w.stepMs, (a) => a.m.waiting ?? null),
+          })),
       },
     };
   }
 
-  async errors(organizationId: string, q: LiveQuery & { kind?: 'error' | 'log'; limit?: number }): Promise<LiveErrorsDTO> {
+  async errors(
+    organizationId: string,
+    q: LiveQuery & { kind?: 'error' | 'log'; limit?: number },
+  ): Promise<LiveErrorsDTO> {
     const pid = await this.project(organizationId, q.projectId);
     const now = this.clock();
     const w = rangeWindow(q.range, now);
@@ -512,9 +643,20 @@ export class LiveQueryService {
       ...(q.kind ? { kind: q.kind } : {}),
     };
     const [items, total, groups] = await Promise.all([
-      TelemetryError.find(match).sort({ ts: -1 }).limit(Math.min(q.limit ?? 100, 200)).lean(),
+      TelemetryError.find(match)
+        .sort({ ts: -1 })
+        .limit(Math.min(q.limit ?? 100, 200))
+        .lean(),
       TelemetryError.countDocuments(match),
-      TelemetryError.aggregate<{ _id: string; service: string; errorClass: string; message: string; route: string | null; count: number; lastSeenAt: Date }>([
+      TelemetryError.aggregate<{
+        _id: string;
+        service: string;
+        errorClass: string;
+        message: string;
+        route: string | null;
+        count: number;
+        lastSeenAt: Date;
+      }>([
         { $match: match },
         { $sort: { ts: -1 } },
         { $limit: 5000 },
@@ -522,7 +664,9 @@ export class LiveQueryService {
           $group: {
             _id: '$fingerprint',
             service: { $first: '$service' },
-            errorClass: { $first: { $ifNull: ['$errorClass', { $concat: ['log:', { $ifNull: ['$level', 'info'] }] }] } },
+            errorClass: {
+              $first: { $ifNull: ['$errorClass', { $concat: ['log:', { $ifNull: ['$level', 'info'] }] }] },
+            },
             message: { $first: '$message' },
             route: { $first: '$route' },
             count: { $sum: 1 },
@@ -537,7 +681,15 @@ export class LiveQueryService {
       source: 'LIVE',
       range: q.range,
       total,
-      groups: groups.map((g) => ({ fingerprint: g._id, service: g.service, errorClass: g.errorClass, message: g.message, route: g.route ?? null, count: g.count, lastSeenAt: g.lastSeenAt.toISOString() })),
+      groups: groups.map((g) => ({
+        fingerprint: g._id,
+        service: g.service,
+        errorClass: g.errorClass,
+        message: g.message,
+        route: g.route ?? null,
+        count: g.count,
+        lastSeenAt: g.lastSeenAt.toISOString(),
+      })),
       items: items.map(toErrorDTO),
     };
   }
@@ -545,15 +697,35 @@ export class LiveQueryService {
   async recentJourneys(organizationId: string, q: LiveQuery): Promise<RecentJourneyDTO[]> {
     const pid = await this.project(organizationId, q.projectId);
     const w = rangeWindow(q.range, this.clock());
-    const rows = await RequestSpan.aggregate<{ _id: string; first: { ts: Date; name: string; method: string | null; status: number; durationMs: number }; spans: number; errors: number }>([
-      { $match: { project: pid, ts: { $gte: new Date(w.from) }, ...(q.environment ? { environment: q.environment } : {}), ...(q.service ? { service: q.service } : {}) } },
+    const rows = await RequestSpan.aggregate<{
+      _id: string;
+      first: { ts: Date; name: string; method: string | null; status: number; durationMs: number };
+      spans: number;
+      errors: number;
+    }>([
+      {
+        $match: {
+          project: pid,
+          ts: { $gte: new Date(w.from) },
+          ...(q.environment ? { environment: q.environment } : {}),
+          ...(q.service ? { service: q.service } : {}),
+        },
+      },
       { $sort: { ts: -1 } },
       { $limit: 3000 },
       { $sort: { ts: 1 } },
       {
         $group: {
           _id: '$correlationId',
-          first: { $first: { ts: '$ts', name: '$name', method: '$method', status: '$status', durationMs: '$durationMs' } },
+          first: {
+            $first: {
+              ts: '$ts',
+              name: '$name',
+              method: '$method',
+              status: '$status',
+              durationMs: '$durationMs',
+            },
+          },
           spans: { $sum: 1 },
           errors: { $sum: { $cond: [{ $eq: ['$outcome', 'error'] }, 1, 0] } },
         },
@@ -573,7 +745,11 @@ export class LiveQueryService {
     }));
   }
 
-  async journey(organizationId: string, projectId: string, correlationId: string): Promise<RequestJourneyDTO> {
+  async journey(
+    organizationId: string,
+    projectId: string,
+    correlationId: string,
+  ): Promise<RequestJourneyDTO> {
     const pid = await this.project(organizationId, projectId);
     const [spans, errors] = await Promise.all([
       RequestSpan.find({ project: pid, correlationId }).sort({ ts: 1 }).limit(300).lean(),
@@ -605,9 +781,16 @@ export class LiveQueryService {
     };
   }
 
-  async incidents(organizationId: string, projectId: string, status?: 'open' | 'resolved'): Promise<LiveIncidentDTO[]> {
+  async incidents(
+    organizationId: string,
+    projectId: string,
+    status?: 'open' | 'resolved',
+  ): Promise<LiveIncidentDTO[]> {
     const pid = await this.project(organizationId, projectId);
-    const docs = await LiveIncident.find({ project: pid, ...(status ? { status } : {}) }).sort({ openedAt: -1 }).limit(100).lean();
+    const docs = await LiveIncident.find({ project: pid, ...(status ? { status } : {}) })
+      .sort({ openedAt: -1 })
+      .limit(100)
+      .lean();
     return docs.map((d) => toLiveIncidentDTO(d as never));
   }
 

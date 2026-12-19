@@ -139,4 +139,10 @@ npm run benchmark:sdk  # overhead + resilience benchmark (local only)
 - Node.js only (>= 18.17). Express middleware only; other frameworks can call `client.recordHttp` directly.
 - Percentiles come from fixed exponential buckets (growth 1.25), so a reported percentile can be up to 25% above the true value.
 - CPU and memory are for this process only, not the host or container.
-- No OpenTelemetry export yet. Ids and span fields are shaped so an OTel bridge can be added later.
+- The optional [ShopSphere OpenTelemetry bridge](../../docs/observability/TRACING.md) carries W3C context separately from existing correlation IDs. SDK v1 log and error events accept optional traceId and spanId. The optional ioredis observer receives only elapsed time and success. Use one Redis hook. SDK health and delivery remain independent of OTLP.
+
+### Delivery diagnostics and compatibility
+
+Schema v1 accepts optional capacity, overflow, retry state, last successful batch delivery, recent drops (60 s), last drop and cause. A dropped event can represent one aggregate window. Connection snapshots continue when idle. ShopSphere uses recordDbProbe for separate MongoDB ping evidence. Last delivery refers to a batch acknowledgment, independent from heartbeat success. Counters reset when the process restarts. Old SDK payloads remain valid.
+
+The earlier overhead numbers are historical. See the [updated benchmark](../../docs/sdk-benchmark.md) for the worker fallback, measured variation and outstanding 5% target.

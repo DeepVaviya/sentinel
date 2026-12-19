@@ -47,7 +47,9 @@ function CodeBlock({ code, title }: { code: string; title: string }) {
         <p className="text-[12px] font-medium text-muted">{title}</p>
         <CopyButton text={code} />
       </div>
-      <pre className="overflow-x-auto rounded-lg border border-border bg-bg-2 p-3 font-mono text-[11.5px] leading-relaxed text-fg/90">{code}</pre>
+      <pre className="overflow-x-auto rounded-lg border border-border bg-bg-2 p-3 font-mono text-[11.5px] leading-relaxed text-fg/90">
+        {code}
+      </pre>
     </div>
   );
 }
@@ -64,7 +66,9 @@ function SecretDialog({ secret, onClose }: { secret: IngestionKeySecretDTO | nul
     >
       {secret && (
         <div className="space-y-3">
-          <pre className="overflow-x-auto rounded-lg border border-accent/30 bg-bg-2 p-3 font-mono text-[12px] break-all whitespace-pre-wrap">{secret.apiKey}</pre>
+          <pre className="overflow-x-auto rounded-lg border border-accent/30 bg-bg-2 p-3 font-mono text-[12px] break-all whitespace-pre-wrap">
+            {secret.apiKey}
+          </pre>
           <div className="flex justify-between gap-2">
             <CopyButton text={secret.apiKey} label="Copy key" />
             <Button variant="primary" onClick={onClose}>
@@ -106,11 +110,17 @@ export default function IntegrationsPage() {
   });
   const act = useMutation({
     mutationFn: ({ key, action }: { key: IngestionKeyDTO; action: 'revoke' | 'rotate' }) =>
-      action === 'revoke' ? liveEndpoints.revokeKey(project!.id, key.id).then(() => null) : liveEndpoints.rotateKey(project!.id, key.id),
+      action === 'revoke'
+        ? liveEndpoints.revokeKey(project!.id, key.id).then(() => null)
+        : liveEndpoints.rotateKey(project!.id, key.id),
     onSuccess: (s, v) => {
       setConfirm(null);
       if (s) setSecret(s);
-      toast.success(v.action === 'revoke' ? 'Key revoked: services using it are rejected immediately' : 'Key rotated: the old key no longer works');
+      toast.success(
+        v.action === 'revoke'
+          ? 'Key revoked: services using it are rejected immediately'
+          : 'Key rotated: the old key no longer works',
+      );
       void refreshKeys();
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Action failed'),
@@ -119,7 +129,10 @@ export default function IntegrationsPage() {
   if (projectsPending) return null;
   if (!project) return <NoProjectState />;
 
-  const origin = typeof window !== 'undefined' ? window.location.origin.replace(':5173', ':4000') : 'http://127.0.0.1:4000';
+  const origin =
+    typeof window !== 'undefined'
+      ? window.location.origin.replace(':5173', ':4000')
+      : 'http://127.0.0.1:4000';
   const envBlock = `SENTINEL_ENABLED=true
 SENTINEL_ENDPOINT=${origin}
 SENTINEL_PROJECT_ID=${project.id}
@@ -150,9 +163,15 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
       />
       <div className="space-y-4">
         <Card>
-          <CardHeader title="Ingestion keys" icon={<KeyRound />} description="A key only allows sending telemetry to this project. It cannot read data or call any other API." />
+          <CardHeader
+            title="Ingestion keys"
+            icon={<KeyRound />}
+            description="A key only allows sending telemetry to this project. It cannot read data or call any other API."
+          />
           {!canRead ? (
-            <CardContent className="text-[12.5px] text-muted">Your role cannot view ingestion keys (developer or higher required).</CardContent>
+            <CardContent className="text-[12.5px] text-muted">
+              Your role cannot view ingestion keys (developer or higher required).
+            </CardContent>
           ) : keys.error ? (
             <ErrorState error={keys.error} onRetry={() => void keys.refetch()} />
           ) : (
@@ -167,10 +186,20 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
                 >
                   <div className="w-72">
                     <Field id="key-name" label="Key name">
-                      <Input id="key-name" placeholder="e.g. ShopSphere local" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+                      <Input
+                        id="key-name"
+                        placeholder="e.g. ShopSphere local"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        maxLength={60}
+                      />
                     </Field>
                   </div>
-                  <Button type="submit" variant="primary" disabled={name.trim().length < 2 || create.isPending}>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={name.trim().length < 2 || create.isPending}
+                  >
                     Create key
                   </Button>
                 </form>
@@ -185,14 +214,28 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
                     <Td className="font-mono text-[11.5px]">{k.masked}</Td>
                     <Td>{formatDateTime(k.createdAt)}</Td>
                     <Td>{k.lastUsedAt ? formatRelative(k.lastUsedAt) : 'never'}</Td>
-                    <Td>{k.revokedAt ? <Badge tone="critical">revoked {formatRelative(k.revokedAt)}</Badge> : <Badge tone="accent">active</Badge>}</Td>
+                    <Td>
+                      {k.revokedAt ? (
+                        <Badge tone="critical">revoked {formatRelative(k.revokedAt)}</Badge>
+                      ) : (
+                        <Badge tone="accent">active</Badge>
+                      )}
+                    </Td>
                     <Td>
                       {canManage && !k.revokedAt && (
                         <span className="inline-flex gap-1.5">
-                          <Button size="sm" variant="ghost" onClick={() => setConfirm({ key: k, action: 'rotate' })}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirm({ key: k, action: 'rotate' })}
+                          >
                             <RotateCw className="size-3.5" /> Rotate
                           </Button>
-                          <Button size="sm" variant="danger" onClick={() => setConfirm({ key: k, action: 'revoke' })}>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => setConfirm({ key: k, action: 'revoke' })}
+                          >
                             <Trash2 className="size-3.5" /> Revoke
                           </Button>
                         </span>
@@ -219,9 +262,15 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
         </Card>
 
         <Card>
-          <CardHeader title="Verification" description="Services that have registered with this project and when Sentinel last heard from them." />
+          <CardHeader
+            title="Verification"
+            description="Services that have registered with this project and when Sentinel last heard from them."
+          />
           {(services.data ?? []).length === 0 ? (
-            <CardContent className="text-[12.5px] text-muted">No service has connected yet. After starting an instrumented service, a heartbeat arrives within about 15 seconds.</CardContent>
+            <CardContent className="text-[12.5px] text-muted">
+              No service has connected yet. After starting an instrumented service, a heartbeat arrives within
+              about 15 seconds.
+            </CardContent>
           ) : (
             <Table head={['Service', 'Status', 'Last heartbeat', 'Last telemetry', 'SDK', 'Delivery']}>
               {services.data!.map((s) => (
@@ -232,8 +281,18 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
                   </Td>
                   <Td>{formatRelative(s.lastHeartbeatAt)}</Td>
                   <Td>{formatRelative(s.lastTelemetryAt)}</Td>
-                  <Td className="font-mono text-[11px]">{s.sdk.name}@{s.sdk.version}</Td>
-                  <Td>{s.sdk.droppedEvents ? <Badge tone="warning">{s.sdk.droppedEvents} dropped</Badge> : <Badge tone="accent">OK</Badge>}</Td>
+                  <Td className="font-mono text-[11px]">
+                    {s.sdk.name}@{s.sdk.version}
+                  </Td>
+                  <Td>
+                    {s.sdk.droppedEvents ? (
+                      <Badge tone="warning">
+                        {s.sdk.droppedEvents} session drops · {s.sdk.recentDrops} recent
+                      </Badge>
+                    ) : (
+                      <Badge tone="accent">OK</Badge>
+                    )}
+                  </Td>
                 </tr>
               ))}
             </Table>
@@ -245,7 +304,9 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
       <Dialog
         open={!!confirm}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={confirm?.action === 'rotate' ? `Rotate "${confirm?.key.name}"?` : `Revoke "${confirm?.key.name}"?`}
+        title={
+          confirm?.action === 'rotate' ? `Rotate "${confirm?.key.name}"?` : `Revoke "${confirm?.key.name}"?`
+        }
         description={
           confirm?.action === 'rotate'
             ? 'A new key is issued and shown once; the old key stops working immediately. Update every service that uses it.'
@@ -256,7 +317,11 @@ process.on('SIGTERM', async () => { await Sentinel.shutdown(); process.exit(0); 
           <Button variant="ghost" onClick={() => setConfirm(null)}>
             Cancel
           </Button>
-          <Button variant={confirm?.action === 'revoke' ? 'danger' : 'primary'} disabled={act.isPending} onClick={() => confirm && act.mutate(confirm)}>
+          <Button
+            variant={confirm?.action === 'revoke' ? 'danger' : 'primary'}
+            disabled={act.isPending}
+            onClick={() => confirm && act.mutate(confirm)}
+          >
             {confirm?.action === 'rotate' ? 'Rotate key' : 'Revoke key'}
           </Button>
         </div>

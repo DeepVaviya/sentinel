@@ -59,6 +59,38 @@ export class SentinelClient {
   private activeRequests = 0;
   private counters = { sentEvents: 0, sentBatches: 0, droppedEvents: 0, failedBatches: 0, retries: 0 };
   private readonly deps: ClientDeps;
+  private overflow = 0;
+  private lastDelivery: string | null = null;
+  private retrying = false;
+  private lastCause?: string;
+  private lastDrop: string | null = null;
+  private drops = new Map<number, number>();
+  private probe?: SdkCounters['probe'];
+  recordDbProbe(ok: boolean, ms: number) {
+    if (this.enabled) this.probe = { at: nowIso(), ok, ms: Math.round(ms * 100) / 100 };
+  }
+  private drop(n: number, cause: string) {
+    if (!n) return;
+    this.counters.droppedEvents += n;
+    this.lastCause = cause;
+    this.lastDrop = nowIso();
+    const sec = Math.floor(Date.now() / 1000);
+    this.drops.set(sec, (this.drops.get(sec) ?? 0) + n);
+    if (this.drops.size > 60) this.drops.delete(this.drops.keys().next().value!);
+  }
+  private diagnostics() {
+    let recentDrops = 0;
+    for (const [sec, n] of this.drops) if (sec > Math.floor(Date.now() / 1000) - 60) recentDrops += n;
+    return {
+      capacity: this.config.maxQueueSize,
+      overflow: this.overflow,
+      retrying: this.retrying,
+      lastDelivery: this.lastDelivery,
+      lastDrop: this.lastDrop,
+      lastCause: this.lastCause,
+      recentDrops,
+    };
+  }
 
   constructor(config: SentinelConfig | ResolvedConfig, deps: ClientDeps = {}) {
     this.config = resolveConfig(config);
@@ -169,7 +201,13 @@ export class SentinelClient {
     this.cache.connection = { state };
   }
 
-  recordJob(queue: string, durationMs: number, outcome: 'completed' | 'failed', attemptsMade = 1, ctx?: TelemetryContext) {
+  recordJob(
+    queue: string,
+    durationMs: number,
+    outcome: 'completed' | 'failed',
+    attemptsMade = 1,
+    ctx?: TelemetryContext,
+  ) {
     if (!this.enabled) return;
     this.queues.job(queue, durationMs, outcome, attemptsMade);
     if (ctx?.correlationId) {
@@ -188,14 +226,17 @@ export class SentinelClient {
 
   recordQueueSnapshot(snapshot: QueueSnapshot) {
     if (!this.enabled) return;
-    this.queues.snapshot(snapshot);
+    if (!this.queues.snapshot(snapshot)) this.drop(1, 'queue cardinality');
   }
 
   /** Error events carry a class, a sanitized message and request identifiers. Never bodies or stacks. */
-  captureError(err: unknown, extra: Partial<Pick<ErrorEvent, 'status' | 'method' | 'route' | 'errorClass'>> = {}) {
+  captureError(
+    err: unknown,
+    extra: TelemetryContext & Partial<Pick<ErrorEvent, 'status' | 'method' | 'route' | 'errorClass'>> = {},
+  ) {
     if (!this.enabled) return;
     const e = err instanceof Error ? err : new Error(typeof err === 'string' ? err : 'Non-error thrown');
-    const ctx = getContext();
+    const ctx = extra.traceId ? extra : getContext();
     this.enqueue({
       type: 'error',
       id: newId(),
@@ -207,6 +248,8 @@ export class SentinelClient {
       method: extra.method,
       route: extra.route,
       requestId: ctx?.requestId,
+      traceId: ctx?.traceId,
+      spanId: ctx?.spanId,
       correlationId: ctx?.correlationId,
     });
   }
@@ -232,6 +275,8 @@ export class SentinelClient {
       message: sanitizeMessage(message),
       fields: clean,
       requestId: ctx?.requestId,
+      traceId: ctx?.traceId,
+      spanId: ctx?.spanId,
       correlationId: ctx?.correlationId,
     });
   }
@@ -239,7 +284,20 @@ export class SentinelClient {
   recordSpan(span: Omit<SpanEvent, 'type' | 'id' | 'ts'> & { ts?: string }) {
     if (!this.enabled) return;
     if (this.config.spanSampleRate < 1 && Math.random() >= this.config.spanSampleRate) return;
-    this.enqueue({ type: 'span', id: newId(), ts: span.ts ?? nowIso(), ...span, durationMs: Math.round(span.durationMs * 100) / 100 });
+    this.enqueue({
+      type: 'span',
+      id: newId(),
+      ts: span.ts ?? nowIso(),
+      kind: span.kind,
+      name: span.name,
+      method: span.method,
+      status: span.status,
+      outcome: span.outcome,
+      correlationId: span.correlationId,
+      requestId: span.requestId,
+      parentRequestId: span.parentRequestId,
+      durationMs: Math.round(span.durationMs * 100) / 100,
+    });
   }
 
   // ---- status -----------------------------------------------------------------
@@ -253,6 +311,7 @@ export class SentinelClient {
       lastError: this.lastError,
       buffered: this.queue.length,
       ...this.counters,
+      ...this.diagnostics(),
     };
   }
 
@@ -260,6 +319,8 @@ export class SentinelClient {
 
   private sdkCounters(): SdkCounters {
     return {
+      ...this.diagnostics(),
+      probe: this.probe,
       droppedEvents: this.counters.droppedEvents,
       failedBatches: this.counters.failedBatches,
       retries: this.counters.retries,
@@ -269,7 +330,8 @@ export class SentinelClient {
 
   private enqueue(ev: TelemetryEvent) {
     if (this.queue.length >= this.config.maxQueueSize) {
-      this.counters.droppedEvents++;
+      this.overflow++;
+      this.drop(1, 'queue full');
       return;
     }
     this.queue.push(ev);
@@ -282,7 +344,13 @@ export class SentinelClient {
 
   /** Moves the current aggregation windows into the send queue. */
   private drainAggregates() {
-    for (const ev of [this.http.drain(), this.db.drain(), this.cache.drain(), this.queues.drain()]) if (ev) this.enqueue(ev);
+    for (const ev of [
+      this.http.drain(),
+      this.db.drain(this.db.connection.state !== 'unknown'),
+      this.cache.drain(this.cache.connection.state !== 'unknown'),
+      this.queues.drain(),
+    ])
+      if (ev) this.enqueue(ev);
   }
 
   private diag(message: string, err?: unknown) {
@@ -300,26 +368,30 @@ export class SentinelClient {
   }
 
   private onFailure(err: TransportError) {
-    this.lastError = err.message;
+    this.lastError = sanitizeMessage(err.message);
     if (err.status === 401 || err.status === 403) {
-      if (this.state !== 'unauthorized') this.diag('Sentinel rejected the ingestion key; telemetry is paused', err);
+      if (this.state !== 'unauthorized')
+        this.diag('Sentinel rejected the ingestion key; telemetry is paused', err);
       this.state = 'unauthorized';
       return;
     }
     // Recently successful -> degraded; otherwise offline.
-    const recent = this.lastSuccessAt && Date.now() - Date.parse(this.lastSuccessAt) < this.config.heartbeatIntervalMs * 3;
+    const recent =
+      this.lastSuccessAt && Date.now() - Date.parse(this.lastSuccessAt) < this.config.heartbeatIntervalMs * 3;
     this.state = recent ? 'degraded' : 'offline';
   }
 
   private send<T>(path: string, body: unknown, retries: number): Promise<T> {
     if (!this.transport) return Promise.reject(new TransportError('disabled', null, true));
-    return withRetry(() => this.transport!.post<T>(path, body), {
+    const prepared = this.transport.prepare(body);
+    return withRetry(async () => this.transport!.deliver<T>(path, await prepared), {
       maxRetries: retries,
       sleep: this.deps.sleep,
       baseMs: this.deps.retryBaseMs,
       isStopped: () => this.stopping || this.state === 'unauthorized',
       onRetry: () => {
         this.counters.retries++;
+        if (path === '/batch') this.retrying = true;
       },
     });
   }
@@ -327,7 +399,16 @@ export class SentinelClient {
   private async register(attempt = 0): Promise<void> {
     if (!this.enabled || this.registered) return;
     try {
-      await this.send('/register', { schemaVersion: 1, sentAt: nowIso(), sdk: { name: SDK_NAME, version: SDK_VERSION, counters: this.sdkCounters() }, service: this.service }, 0);
+      await this.send(
+        '/register',
+        {
+          schemaVersion: 1,
+          sentAt: nowIso(),
+          sdk: { name: SDK_NAME, version: SDK_VERSION, counters: this.sdkCounters() },
+          service: this.service,
+        },
+        0,
+      );
       this.registered = true;
       this.onSuccess();
     } catch (err) {
@@ -365,10 +446,15 @@ export class SentinelClient {
   flush(opts: { retries?: number } = {}): Promise<void> {
     if (!this.config.enabled || this.stopped) return Promise.resolve();
     if (this.inFlight) return this.inFlight;
-    this.drainAggregates();
+    try {
+      this.drainAggregates();
+    } catch (err) {
+      this.diag('Aggregation failed', err);
+      return Promise.resolve();
+    }
     if (!this.queue.length || this.state === 'unauthorized') {
       if (this.state === 'unauthorized' && this.queue.length) {
-        this.counters.droppedEvents += this.queue.length;
+        this.drop(this.queue.length, 'key rejected');
         this.queue = [];
       }
       return Promise.resolve();
@@ -391,14 +477,19 @@ export class SentinelClient {
             events,
           };
           try {
-            await this.send('/batch', batch, retries);
+            const result = await this.send<{ data?: { rejected?: number } }>('/batch', batch, retries);
+            this.retrying = false;
+            this.lastDelivery = nowIso();
+            const rejected = Math.min(events.length, Math.max(0, Number(result?.data?.rejected) || 0));
+            this.drop(rejected, 'rejected events');
             this.counters.sentBatches++;
-            this.counters.sentEvents += events.length;
+            this.counters.sentEvents += events.length - rejected;
             this.registered = true;
             this.onSuccess();
           } catch (err) {
             this.counters.failedBatches++;
-            this.counters.droppedEvents += events.length;
+            this.retrying = false;
+            this.drop(events.length, 'delivery failed');
             this.onFailure(err as TransportError);
             this.diag('Telemetry batch dropped', err);
             break; // the rest waits for the next interval
@@ -434,7 +525,7 @@ export class SentinelClient {
         this.collectSystem();
         if (this.inFlight) {
           this.drainAggregates();
-          this.counters.droppedEvents += this.queue.length;
+          this.drop(this.queue.length, 'shutdown');
           this.queue = [];
         } else {
           await this.flush({ retries: 0 });

@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import { describe, expect, it } from 'vitest';
 import { HISTOGRAM_BOUNDS, histogramPercentile } from '@sentinel/shared';
 import { HISTOGRAM_BOUNDS as SDK_BOUNDS } from '@sentinel-ai/sdk';
-import { computeStatus, defaultThresholds, observe } from '../services/live/monitor.js';
+import { computeStatus, dbRecovery, defaultThresholds, observe } from '../services/live/monitor.js';
 import { Agg, rangeWindow, stepSeries } from '../services/live/rollup.js';
 import { errorFingerprint } from '../services/live/ingest.service.js';
 import { generateKey, maskKey } from '../services/live/keys.service.js';
@@ -40,14 +40,15 @@ describe('service status', () => {
 
   it('DEGRADED on error rate, latency or CPU only with enough requests', () => {
     expect(computeStatus(svc(1000), win({ errors5xx: 20 }), t, now).status).toBe('DEGRADED');
-    expect(computeStatus(svc(1000), win({ requests: 5, errors5xx: 5 }), t, now).status).toBe('HEALTHY');
+    expect(computeStatus(svc(1000), win({ requests: 5, errors5xx: 5 }), t, now).status).toBe('DEGRADED');
     expect(computeStatus(svc(1000), win({ p95Ms: 2500 }), t, now).status).toBe('DEGRADED');
     expect(computeStatus(svc(1000), win({ cpuAvg: 95 }), t, now).status).toBe('DEGRADED');
   });
 });
 
 describe('rule observations', () => {
-  const verdict = (w: ReturnType<typeof win>, rule: string) => observe(svc(1000), w, t, now).find((o) => o.rule === rule)?.verdict;
+  const verdict = (w: ReturnType<typeof win>, rule: string) =>
+    observe(svc(1000), w, t, now).find((o) => o.rule === rule)?.verdict;
 
   it('applies thresholds with a hysteresis band', () => {
     expect(verdict(win({ cpuAvg: 90 }), 'cpu_sustained')).toBe('breach');
@@ -61,7 +62,10 @@ describe('rule observations', () => {
   });
 
   it('queue backlog must be over the threshold AND growing', () => {
-    const q = (series: number[]) => observe(svc(1000), win({ queues: new Map([['emails', series]]) }), t, now).find((o) => o.rule === 'queue_backlog')!.verdict;
+    const q = (series: number[]) =>
+      observe(svc(1000), win({ queues: new Map([['emails', series]]) }), t, now).find(
+        (o) => o.rule === 'queue_backlog',
+      )!.verdict;
     expect(q([100, 150])).toBe('breach');
     expect(q([200, 150])).toBe('neutral');
     expect(q([10, 20])).toBe('healthy');
@@ -112,7 +116,27 @@ describe('keys and fingerprints', () => {
   });
 
   it('groups errors that differ only by numbers or ids', () => {
-    expect(errorFingerprint('s', 'E', '/a', 'order 123 failed')).toBe(errorFingerprint('s', 'E', '/a', 'order 456 failed'));
+    expect(errorFingerprint('s', 'E', '/a', 'order 123 failed')).toBe(
+      errorFingerprint('s', 'E', '/a', 'order 456 failed'),
+    );
     expect(errorFingerprint('s', 'E', '/a', 'x')).not.toBe(errorFingerprint('s', 'F', '/a', 'x'));
   });
+});
+
+it('distinguishes low volume, missing data, Redis and Mongo failures', () => {
+  expect(computeStatus(svc(10), win({ requests: 1, errors5xx: 1 }), t, now).status).toBe('UNKNOWN');
+  for (const dep of ['db', 'cache'])
+    expect(
+      computeStatus({ ...svc(10), [dep]: { at: new Date(now), state: 'disconnected' } }, undefined, t, now)
+        .status,
+    ).toBe('DEGRADED');
+});
+it('requires fresh evidence, supports idle probes, low and normal traffic and rejects errors', () => {
+  const s = { ...svc(10), probe: { at: new Date(now), ok: true, ms: 14 } };
+  expect(dbRecovery(s, undefined, t, now, now - 1).verdict).toBe('healthy');
+  expect(dbRecovery(s, undefined, t, now, now).verdict).toBe('neutral');
+  expect(dbRecovery(svc(10), undefined, t, now, 0).verdict).toBe('neutral');
+  for (const dbOps of [1, 50])
+    expect(dbRecovery(svc(10), win({ dbOps, dbAt: now }), t, now, now - 1).verdict).toBe('healthy');
+  expect(dbRecovery(s, win({ dbErrors: 1 }), t, now, 0).verdict).toBe('breach');
 });

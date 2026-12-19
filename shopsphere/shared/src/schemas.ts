@@ -170,6 +170,7 @@ export const addressSchema = z.object({
 export type AddressInput = z.infer<typeof addressSchema>;
 
 export const paymentChoiceSchema = z.object({
+  quote: z.string().max(16000).optional(),
   paymentMethod: z.enum(PAYMENT_METHODS),
   /** Simulated gateway result. Only test outcomes exist: no real card or UPI details are ever accepted. */
   simulatedOutcome: z.enum(SIMULATED_OUTCOMES).default('success'),

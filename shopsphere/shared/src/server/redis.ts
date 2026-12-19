@@ -23,6 +23,7 @@ export function createRedisClient(url: string, logger: Logger, name: string): Re
   const client = new Redis(url, {
     connectionName: name,
     maxRetriesPerRequest: 1,
+    commandTimeout: 1000,
     enableOfflineQueue: false,
     retryStrategy: (times) => Math.min(times * 500, 5000),
   });
@@ -30,7 +31,10 @@ export function createRedisClient(url: string, logger: Logger, name: string): Re
   client.on('error', (err) => {
     if (Date.now() - lastWarn > 30_000) {
       lastWarn = Date.now();
-      logger.warn({ err: err.message }, 'Redis unavailable; caching disabled until it reconnects. Run `npm run shop:db:up`.');
+      logger.warn(
+        { err: err.message },
+        'Redis unavailable; caching disabled until it reconnects. Run `npm run shop:db:up`.',
+      );
     }
   });
   client.on('ready', () => logger.info(`Redis connected (${name})`));
@@ -115,7 +119,12 @@ export class Cache {
   }
 
   /** Returns the cached value or loads, stores and returns it. `hit` tells the caller which happened. */
-  async wrap<T>(ns: string, k: string, ttlSec: number, loader: () => Promise<T>): Promise<{ value: T; hit: boolean }> {
+  async wrap<T>(
+    ns: string,
+    k: string,
+    ttlSec: number,
+    loader: () => Promise<T>,
+  ): Promise<{ value: T; hit: boolean }> {
     const cached = await this.get<T>(ns, k);
     if (cached !== undefined) return { value: cached, hit: true };
     const value = await loader();

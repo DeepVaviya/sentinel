@@ -30,7 +30,7 @@ import {
   paginate,
   parse,
   requireAdmin,
-  requireUser,
+  requireCustomer,
   timedCheck,
   type Logger,
   type ShopConfig,
@@ -48,6 +48,7 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
   const { Address, Order } = models;
   const queues = createQueues(config.redis.url, config.redis.prefix);
   const engine = createOrderEngine({
+    redisReady: () => base.redis.status === 'ready',
     config,
     models,
     logger,
@@ -70,48 +71,64 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
     logger,
     metrics,
     internalToken: base.internalToken,
-    readiness: async () => ({
-      ...(await base.readiness({ redisRequired: true })),
-      queue: await timedCheck(() => queues['order-confirmation'].getJobCounts('waiting')),
-    }),
+    readiness: async () => {
+      const checks = await base.readiness({ redisRequired: true });
+      return {
+        ...checks,
+        queue: checks.redis?.ok
+          ? await timedCheck(() => queues['order-confirmation'].getJobCounts('waiting'), 650)
+          : { ok: false, detail: 'Redis unavailable, queue check skipped' },
+      };
+    },
     routes: (app) => {
       // ---- Addresses --------------------------------------------------------------------
-      app.get('/addresses', requireUser, async (req, res) => {
-        const docs = await Address.find({ userId: authUser(req).id }).sort({ isDefault: -1, createdAt: 1 }).lean<AddressLean[]>();
+      app.get('/addresses', requireCustomer, async (req, res) => {
+        const docs = await Address.find({ userId: authUser(req).id })
+          .sort({ isDefault: -1, createdAt: 1 })
+          .lean<AddressLean[]>();
         res.json({ items: docs.map(toAddress) });
       });
 
-      app.post('/addresses', requireUser, async (req, res) => {
+      app.post('/addresses', requireCustomer, async (req, res) => {
         const userId = authUser(req).id;
         const input = parse(addressSchema, req.body);
         const count = await Address.countDocuments({ userId });
-        if (count >= MAX_ADDRESSES) throw conflict(`You can save up to ${MAX_ADDRESSES} addresses`, 'ADDRESS_LIMIT');
+        if (count >= MAX_ADDRESSES)
+          throw conflict(`You can save up to ${MAX_ADDRESSES} addresses`, 'ADDRESS_LIMIT');
         const isDefault = input.isDefault || count === 0;
         if (isDefault) await Address.updateMany({ userId }, { $set: { isDefault: false } });
         const doc = await Address.create({ ...input, userId, isDefault });
         res.status(201).json(toAddress(doc.toObject() as unknown as AddressLean));
       });
 
-      app.patch('/addresses/:id', requireUser, async (req, res) => {
+      app.patch('/addresses/:id', requireCustomer, async (req, res) => {
         const userId = authUser(req).id;
         const id = parse(objectIdSchema, req.params.id);
         const input = parse(addressSchema.partial(), req.body);
         if (input.isDefault) await Address.updateMany({ userId }, { $set: { isDefault: false } });
-        const doc = await Address.findOneAndUpdate({ _id: id, userId }, { $set: input }, { returnDocument: 'after' }).lean<AddressLean>();
+        const doc = await Address.findOneAndUpdate(
+          { _id: id, userId },
+          { $set: input },
+          { returnDocument: 'after' },
+        ).lean<AddressLean>();
         if (!doc) throw notFound('Address');
         res.json(toAddress(doc));
       });
 
-      app.post('/addresses/:id/default', requireUser, async (req, res) => {
+      app.post('/addresses/:id/default', requireCustomer, async (req, res) => {
         const userId = authUser(req).id;
         const id = parse(objectIdSchema, req.params.id);
         if (!(await Address.exists({ _id: id, userId }))) throw notFound('Address');
         await Address.updateMany({ userId }, { $set: { isDefault: false } });
-        const doc = await Address.findOneAndUpdate({ _id: id, userId }, { $set: { isDefault: true } }, { returnDocument: 'after' }).lean<AddressLean>();
+        const doc = await Address.findOneAndUpdate(
+          { _id: id, userId },
+          { $set: { isDefault: true } },
+          { returnDocument: 'after' },
+        ).lean<AddressLean>();
         res.json(toAddress(doc!));
       });
 
-      app.delete('/addresses/:id', requireUser, async (req, res) => {
+      app.delete('/addresses/:id', requireCustomer, async (req, res) => {
         const userId = authUser(req).id;
         const id = parse(objectIdSchema, req.params.id);
         const doc = await Address.findOneAndDelete({ _id: id, userId }).lean<AddressLean>();
@@ -124,17 +141,34 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
       });
 
       // ---- Checkout and orders -------------------------------------------------------------
-      app.post('/orders/checkout', requireUser, async (req, res) => {
+      app.get('/internal/delivered/:userId/:productId', async (req, res) => {
+        const userId = parse(objectIdSchema, req.params.userId);
+        const productId = parse(objectIdSchema, req.params.productId);
+        const match = await Order.exists({
+          userId,
+          source: 'checkout',
+          status: 'DELIVERED',
+          'items.productId': productId,
+          'payment.status': { $in: ['captured', 'cod_collected'] },
+        });
+        res.json({ eligible: !!match });
+      });
+      app.post('/orders/checkout', requireCustomer, async (req, res) => {
         const user = authUser(req);
         const key = req.get('idempotency-key');
-        if (!key) throw badRequest('An Idempotency-Key header is required for checkout', undefined, 'IDEMPOTENCY_KEY_REQUIRED');
+        if (!key)
+          throw badRequest(
+            'An Idempotency-Key header is required for checkout',
+            undefined,
+            'IDEMPOTENCY_KEY_REQUIRED',
+          );
         const idempotencyKey = parse(idempotencyKeySchema, key);
         const input = parse(checkoutSchema, req.body);
         const { order, replayed } = await engine.checkout(user, idempotencyKey, input);
         res.status(replayed ? 200 : 201).json({ order: toOrder(order), replayed });
       });
 
-      app.get('/orders', requireUser, async (req, res) => {
+      app.get('/orders', requireCustomer, async (req, res) => {
         const userId = authUser(req).id;
         const q = parse(orderQuerySchema, req.query);
         const filter: Record<string, unknown> = { userId, ...(q.status ? { status: q.status } : {}) };
@@ -149,18 +183,18 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
         res.json(paginate(docs.map(toOrder), total, q.page, q.limit));
       });
 
-      app.get('/orders/:id', requireUser, async (req, res) => {
+      app.get('/orders/:id', requireCustomer, async (req, res) => {
         res.json(toOrder(await findOwnOrder(String(req.params.id), authUser(req).id)));
       });
 
-      app.post('/orders/:id/cancel', requireUser, async (req, res) => {
+      app.post('/orders/:id/cancel', requireCustomer, async (req, res) => {
         const user = authUser(req);
         const id = parse(objectIdSchema, req.params.id);
         const order = await engine.cancel(id, 'customer', 'Cancelled by customer', user.id);
         res.json(toOrder(order));
       });
 
-      app.post('/orders/:id/retry-payment', requireUser, async (req, res) => {
+      app.post('/orders/:id/retry-payment', requireCustomer, async (req, res) => {
         const user = authUser(req);
         const id = parse(objectIdSchema, req.params.id);
         const choice = parse(paymentChoiceSchema, req.body);
@@ -193,7 +227,10 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
         const since = new Date(`${keys[0]}T00:00:00.000Z`);
         const revenueMatch = { createdAt: { $gte: since }, status: { $in: [...REVENUE_STATUSES] } };
         const [statusRows, daily, totals, top, recent] = await Promise.all([
-          Order.aggregate<{ _id: OrderStatus; n: number }>([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+          Order.aggregate<{ _id: OrderStatus; n: number }>([
+            { $match: { createdAt: { $gte: since } } },
+            { $group: { _id: '$status', n: { $sum: 1 } } },
+          ]),
           Order.aggregate<{ _id: string; orders: number; revenue: number }>([
             { $match: revenueMatch },
             {
@@ -206,7 +243,14 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
           ]),
           Order.aggregate<{ orders: number; revenue: number; items: number }>([
             { $match: revenueMatch },
-            { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$totals.total' }, items: { $sum: '$totals.itemCount' } } },
+            {
+              $group: {
+                _id: null,
+                orders: { $sum: 1 },
+                revenue: { $sum: '$totals.total' },
+                items: { $sum: '$totals.itemCount' },
+              },
+            },
           ]),
           Order.aggregate<{ _id: string; name: string; quantity: number; revenue: number }>([
             { $match: revenueMatch },
@@ -237,8 +281,17 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
             itemsSold: t?.items ?? 0,
           },
           byStatus,
-          daily: keys.map((date) => ({ date, orders: byDay.get(date)?.orders ?? 0, revenue: byDay.get(date)?.revenue ?? 0 })),
-          topProducts: top.map((p) => ({ productId: p._id, name: p.name, quantity: p.quantity, revenue: p.revenue })),
+          daily: keys.map((date) => ({
+            date,
+            orders: byDay.get(date)?.orders ?? 0,
+            revenue: byDay.get(date)?.revenue ?? 0,
+          })),
+          topProducts: top.map((p) => ({
+            productId: p._id,
+            name: p.name,
+            quantity: p.quantity,
+            revenue: p.revenue,
+          })),
           recent: recent.map(toOrder),
         };
         res.json(body);
@@ -300,7 +353,10 @@ export function createOrderService(config: ShopConfig, opts: { logger?: Logger }
 
       app.post('/internal/orders/:id/confirmation-sent', async (req, res) => {
         const id = parse(objectIdSchema, req.params.id);
-        const r = await Order.updateOne({ _id: id, 'followUps.confirmationSentAt': null }, { $set: { 'followUps.confirmationSentAt': new Date() } });
+        const r = await Order.updateOne(
+          { _id: id, 'followUps.confirmationSentAt': null },
+          { $set: { 'followUps.confirmationSentAt': new Date() } },
+        );
         res.json({ updated: r.modifiedCount === 1 });
       });
 

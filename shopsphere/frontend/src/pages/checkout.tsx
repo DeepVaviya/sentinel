@@ -43,6 +43,7 @@ export default function CheckoutPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const cart = useCart();
+  const [change, setChange] = useState<{ old: number; accepted?: string } | null>(null);
   const addresses = useAddresses();
   const { create } = useAddressMutations();
   const [addressId, setAddressId] = useState<string | null>(null);
@@ -66,15 +67,21 @@ export default function CheckoutPage() {
       api<CheckoutResponse>('/orders/checkout', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey.current },
-        body: { addressId: selectedId, ...payment },
+        body: { addressId: selectedId, ...payment, quote: cart.data?.quote },
       }),
-    onSuccess: ({ order }) => {
-      void qc.invalidateQueries({ queryKey: keys.cart });
+    onSuccess: async ({ order }) => {
+      await qc.cancelQueries({ queryKey: keys.cart });
+      await qc.invalidateQueries({ queryKey: keys.cart, refetchType: 'all' });
       void qc.invalidateQueries({ queryKey: ['orders'] });
       qc.setQueryData(keys.order(order.id), order);
       navigate(`/orders/${order.id}/confirmation`, { replace: true });
     },
     onError: (err) => {
+      if (err instanceof ApiError && err.code === 'PRICE_CHANGED') {
+        setChange({ old: cart.data!.totals.total });
+        idempotencyKey.current = newIdempotencyKey();
+        void cart.refetch();
+      }
       if (err instanceof ApiError && err.code === 'CART_INVALID')
         void qc.invalidateQueries({ queryKey: keys.cart });
       toast.error(errorMessage(err, 'Your order could not be placed'));
@@ -191,6 +198,25 @@ export default function CheckoutPage() {
               ))}
             </ul>
             <TotalsSummary totals={totals}>
+              {change && (
+                <div role="alert" className="mb-4 rounded-xl bg-sand p-4 text-sm">
+                  Product prices have changed. Please review your updated total before proceeding.
+                  <p className="my-2">
+                    Previous {formatINR(change.old)} · Updated {formatINR(totals.total)}
+                  </p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={cart.isFetching}
+                      checked={change.accepted === cart.data.quote}
+                      onChange={(e) =>
+                        setChange({ ...change, accepted: e.target.checked ? cart.data?.quote : undefined })
+                      }
+                    />{' '}
+                    I confirm the updated total
+                  </label>
+                </div>
+              )}
               {hasIssues ? (
                 <p className="text-[13px] text-bad">
                   Some items need attention.{' '}
@@ -203,7 +229,7 @@ export default function CheckoutPage() {
                 size="lg"
                 className="mt-2 w-full"
                 icon={Lock}
-                disabled={!canPlace}
+                disabled={!canPlace || cart.isFetching || !!(change && change.accepted !== cart.data.quote)}
                 loading={placeOrder.isPending}
                 onClick={() => placeOrder.mutate()}
               >

@@ -1,0 +1,1 @@
+Jaeger v2 uses the OTLP receiver and bounded in-memory storage configured in config.yaml (5,000 traces by default). Data expires on restart. Only the UI and Query API are published. Collector traffic goes to jaeger:4317 on the private network. See docs/observability/SETUP.md.

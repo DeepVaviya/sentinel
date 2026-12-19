@@ -36,7 +36,7 @@ export default function ConfirmationPage() {
         <p className="mt-3 text-muted">
           Order <span className="font-mono text-ink">{o.orderNumber}</span> ·{' '}
           {failed
-            ? 'Your items are held for a short while. Retry below or cancel the order.'
+            ? 'Stock has been released. Retry below to check availability again.'
             : `${PAYMENT_METHOD_LABELS[o.payment.method]} · ${formatINR(o.totals.total)}`}
         </p>
         {!failed ? (

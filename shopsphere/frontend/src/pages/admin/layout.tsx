@@ -1,3 +1,4 @@
+import { Tags } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router';
 import { Boxes, CreditCard, LayoutDashboard, ListChecks, Package, ShoppingCart, Users } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -6,6 +7,7 @@ const NAV = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/admin/orders', label: 'Orders', icon: ShoppingCart },
   { to: '/admin/products', label: 'Products', icon: Package },
+  { to: '/admin/categories', label: 'Categories', icon: Tags },
   { to: '/admin/inventory', label: 'Inventory', icon: Boxes },
   { to: '/admin/customers', label: 'Customers', icon: Users },
   { to: '/admin/payments', label: 'Payments', icon: CreditCard },

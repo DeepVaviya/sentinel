@@ -79,7 +79,18 @@ const ms = z.number().min(0).max(86_400_000);
 const iso = z.iso.datetime({ offset: true });
 const shortId = z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/);
 
-const histogram = z.array(z.tuple([z.number().int().min(0).max(HISTOGRAM_BUCKETS - 1), count])).max(HISTOGRAM_BUCKETS);
+const histogram = z
+  .array(
+    z.tuple([
+      z
+        .number()
+        .int()
+        .min(0)
+        .max(HISTOGRAM_BUCKETS - 1),
+      count,
+    ]),
+  )
+  .max(HISTOGRAM_BUCKETS);
 
 const latency = {
   count,
@@ -108,7 +119,29 @@ export const serviceIdentitySchema = z.object({
 const sdkInfo = z.object({
   name: z.string().max(60),
   version: z.string().max(40),
-  counters: z.object({ droppedEvents: count, failedBatches: count, retries: count, buffered: count }),
+  counters: z.object({
+    droppedEvents: count,
+    failedBatches: count,
+    retries: count,
+    buffered: count,
+    capacity: count.optional(),
+    overflow: count.optional(),
+    retrying: z.boolean().optional(),
+    lastDelivery: iso.nullish(),
+    lastDrop: iso.nullish(),
+    lastCause: z
+      .enum([
+        'queue full',
+        'delivery failed',
+        'key rejected',
+        'shutdown',
+        'rejected events',
+        'queue cardinality',
+      ])
+      .optional(),
+    recentDrops: count.optional(),
+    probe: z.object({ at: iso, ok: z.boolean(), ms: z.number().nonnegative().finite() }).optional(),
+  }),
 });
 
 const connState = z.enum(['connected', 'connecting', 'disconnected', 'unknown']);
@@ -186,7 +219,9 @@ export const queueEventSchema = z.object({
       }),
     )
     .max(100),
-  jobs: z.array(z.object({ ...latency, queue: name(80), completed: count, failed: count, retried: count })).max(100),
+  jobs: z
+    .array(z.object({ ...latency, queue: name(80), completed: count, failed: count, retried: count }))
+    .max(100),
 });
 
 export const errorEventSchema = z.object({
@@ -199,6 +234,14 @@ export const errorEventSchema = z.object({
   method: z.string().max(10).optional(),
   route: z.string().max(200).optional(),
   requestId: shortId.optional(),
+  traceId: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
+  spanId: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
   correlationId: shortId.optional(),
 });
 
@@ -207,8 +250,18 @@ export const logEventSchema = z.object({
   type: z.literal('log'),
   level: z.enum(['debug', 'info', 'warn', 'error']),
   message: z.string().max(500),
-  fields: z.record(z.string().max(40), z.union([z.string().max(200), z.number(), z.boolean(), z.null()])).optional(),
+  fields: z
+    .record(z.string().max(40), z.union([z.string().max(200), z.number(), z.boolean(), z.null()]))
+    .optional(),
   requestId: shortId.optional(),
+  traceId: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
+  spanId: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
   correlationId: shortId.optional(),
 });
 
@@ -332,7 +385,22 @@ export interface MonitoredServiceDTO {
   firstSeenAt: string;
   lastHeartbeatAt: string | null;
   lastTelemetryAt: string | null;
-  sdk: { name: string; version: string; droppedEvents: number; failedBatches: number; retries: number; buffered: number };
+  sdk: {
+    name: string;
+    version: string;
+    droppedEvents: number;
+    failedBatches: number;
+    retries: number;
+    buffered: number;
+    capacity: number | null;
+    overflow: number;
+    retrying: boolean;
+    lastDelivery: string | null;
+    lastDrop: string | null;
+    lastCause: string | null;
+    recentDrops: number;
+    historicalDrops: number;
+  };
   instances: ServiceInstanceDTO[];
   db: { state: string; poolSize: number | null } | null;
   cache: { state: string } | null;
@@ -355,8 +423,19 @@ export interface LiveOverviewDTO {
   generatedAt: string;
   lastTelemetryAt: string | null;
   services: { total: number; byStatus: Record<ServiceStatus, number>; instances: number };
-  traffic: { requests: number; rps: number; errors5xx: number; errors4xx: number; errorRatePct: number } & LiveLatency;
-  system: { cpuAvgPct: number | null; cpuMaxPct: number | null; rssTotalBytes: number | null; heapUsedTotalBytes: number | null };
+  traffic: {
+    requests: number;
+    rps: number;
+    errors5xx: number;
+    errors4xx: number;
+    errorRatePct: number;
+  } & LiveLatency;
+  system: {
+    cpuAvgPct: number | null;
+    cpuMaxPct: number | null;
+    rssTotalBytes: number | null;
+    heapUsedTotalBytes: number | null;
+  };
   db: { operations: number; avgMs: number; p95Ms: number; errors: number; slow: number };
   cache: { hits: number; misses: number; hitRatioPct: number | null };
   queues: { waiting: number; active: number; failed: number };
@@ -397,7 +476,15 @@ export interface LiveEndpointsDTO {
   endpoints: EndpointStatsDTO[];
   slowest: EndpointStatsDTO[];
   busiest: EndpointStatsDTO[];
-  series: { stepSec: number; rps: LiveSeriesPoint[]; p50Ms: LiveSeriesPoint[]; p95Ms: LiveSeriesPoint[]; p99Ms: LiveSeriesPoint[]; errors4xx: LiveSeriesPoint[]; errors5xx: LiveSeriesPoint[] };
+  series: {
+    stepSec: number;
+    rps: LiveSeriesPoint[];
+    p50Ms: LiveSeriesPoint[];
+    p95Ms: LiveSeriesPoint[];
+    p99Ms: LiveSeriesPoint[];
+    errors4xx: LiveSeriesPoint[];
+    errors5xx: LiveSeriesPoint[];
+  };
 }
 
 export interface LiveMetricsDTO {
@@ -437,8 +524,22 @@ export interface LiveDatabaseDTO {
 export interface LiveCacheDTO {
   source: 'LIVE';
   range: LiveRange;
-  totals: { hits: number; misses: number; hitRatioPct: number | null; errors: number; commands: number; avgMs: number; p95Ms: number };
-  services: Array<{ service: string; hits: number; misses: number; hitRatioPct: number | null; state: string }>;
+  totals: {
+    hits: number;
+    misses: number;
+    hitRatioPct: number | null;
+    errors: number;
+    commands: number;
+    avgMs: number;
+    p95Ms: number;
+  };
+  services: Array<{
+    service: string;
+    hits: number;
+    misses: number;
+    hitRatioPct: number | null;
+    state: string;
+  }>;
   series: { stepSec: number; hitRatioPct: LiveSeriesPoint[]; commandP95Ms: LiveSeriesPoint[] };
 }
 
@@ -484,7 +585,15 @@ export interface LiveErrorsDTO {
   source: 'LIVE';
   range: LiveRange;
   total: number;
-  groups: Array<{ fingerprint: string; service: string; errorClass: string; message: string; count: number; lastSeenAt: string; route: string | null }>;
+  groups: Array<{
+    fingerprint: string;
+    service: string;
+    errorClass: string;
+    message: string;
+    count: number;
+    lastSeenAt: string;
+    route: string | null;
+  }>;
   items: LiveErrorDTO[];
 }
 
@@ -542,6 +651,7 @@ export interface LiveIncidentDTO {
   unit: string;
   peakValue: number;
   lastValue: number;
+  recovery?: { healthy: number; required: number; state: string; reason: string };
   evidence: Array<{ ts: string; value: number; samples: number }>;
   timeline: Array<{ ts: string; type: 'opened' | 'updated' | 'resolved'; message: string }>;
 }
@@ -586,5 +696,12 @@ export interface IntegrationVerifyDTO {
   project: { id: string; name: string };
   key: { name: string; masked: string };
   serverTime: string;
-  services: Array<{ name: string; environment: LiveEnvironment; status: ServiceStatus; lastHeartbeatAt: string | null; lastTelemetryAt: string | null; instances: number }>;
+  services: Array<{
+    name: string;
+    environment: LiveEnvironment;
+    status: ServiceStatus;
+    lastHeartbeatAt: string | null;
+    lastTelemetryAt: string | null;
+    instances: number;
+  }>;
 }

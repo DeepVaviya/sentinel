@@ -25,6 +25,11 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
+    files: ['infrastructure/observability/node/*.cjs'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+    languageOptions: { globals: globals.node },
+  },
+  {
     files: ['backend/**/*.ts', 'packages/**/*.{ts,mjs}', 'shopsphere/**/*.{ts,mjs}', 'scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
     rules: { '@typescript-eslint/no-namespace': 'off' },

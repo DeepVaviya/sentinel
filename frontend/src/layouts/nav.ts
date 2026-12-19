@@ -51,6 +51,12 @@ export const LIVE_NAV: NavItem[] = [
   { to: '/live/errors', label: 'Error Explorer', icon: TriangleAlert },
   { to: '/live/requests', label: 'Request Journey', icon: Route },
   { to: '/live/incidents', label: 'Live Incidents', icon: ShieldAlert },
+  { to: '/live/observability/traces', label: 'Trace Explorer', icon: Waypoints },
+  { to: '/live/observability/dependencies', label: 'Dependency Map', icon: Network },
+  { to: '/live/observability/logs', label: 'Log Explorer', icon: ScrollText },
+  { to: '/live/observability/bottlenecks', label: 'Performance Analysis', icon: Activity },
+  { to: '/live/observability/reliability', label: 'Reliability', icon: Gauge },
+  { to: '/live/observability/status', label: 'Observability Health', icon: Radar },
   { to: '/live/integrations', label: 'SDK Integrations', icon: KeyRound },
 ];
 
@@ -58,8 +64,6 @@ export const SECONDARY_NAV: NavItem[] = [{ to: '/settings', label: 'Settings', i
 
 /** Shown greyed out with a "Planned" tag. They are not links: these features do not exist yet. */
 export const PLANNED_NAV: Array<{ label: string; icon: LucideIcon; phase: string }> = [
-  { label: 'Distributed Traces', icon: Waypoints, phase: 'Phase 4' },
-  { label: 'Log Explorer', icon: ScrollText, phase: 'Phase 4' },
   { label: 'Model Performance', icon: BrainCircuit, phase: 'Phase 6' },
   { label: 'AI Copilot', icon: Bot, phase: 'Phase 8' },
   { label: 'Infrastructure Map', icon: Network, phase: 'Phase 10' },

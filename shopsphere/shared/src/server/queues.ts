@@ -1,9 +1,11 @@
+import { jobTrace } from './observability.js';
 import { Queue, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import { QUEUES, type NotificationTemplate, type QueueName } from '../index.js';
 import { currentContext } from './context.js';
 import { parseRedisUrl } from './redis.js';
 
 export interface BaseJob {
+  traceparent?: string;
   correlationId?: string;
   /** Request that enqueued the job (request journey). Ids only, never payload. */
   parentRequestId?: string;
@@ -54,9 +56,20 @@ export const DEFAULT_JOB_OPTIONS: JobsOptions = {
 export type Queues = { [K in QueueName]: Queue };
 
 export function createQueues(redisUrl: string, redisPrefix: string): Queues {
-  const connection = bullConnection(redisUrl);
+  const connection = parseRedisUrl(redisUrl);
   const prefix = bullPrefix(redisPrefix);
-  const make = (name: QueueName) => new Queue(name, { connection, prefix, defaultJobOptions: DEFAULT_JOB_OPTIONS });
+  const make = (name: QueueName) => {
+    const queue = new Queue(name, {
+      connection: { ...connection, maxRetriesPerRequest: 1 },
+      prefix,
+      defaultJobOptions: DEFAULT_JOB_OPTIONS,
+    });
+    // Queue errors are also surfaced by readiness and failed producer calls.
+    queue.on('error', () => {
+      /* reconnect handled by ioredis */
+    });
+    return queue;
+  };
   return {
     [QUEUES.orderConfirmation]: make(QUEUES.orderConfirmation),
     [QUEUES.notifications]: make(QUEUES.notifications),
@@ -83,13 +96,20 @@ export async function enqueue<Q extends QueueName>(
   const ctx = currentContext();
   const correlationId = data.correlationId ?? ctx?.correlationId;
   const parentRequestId = data.parentRequestId ?? ctx?.requestId;
-  const add = queues[queue].add(queue, { ...data, correlationId, parentRequestId }, { jobId, delay: opts.delay });
+  const add = queues[queue].add(
+    queue,
+    { ...data, ...jobTrace(), correlationId, parentRequestId },
+    { jobId, delay: opts.delay },
+  );
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
       add,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timed out adding job to ${queue}`)), opts.timeoutMs ?? 3000);
+        timer = setTimeout(
+          () => reject(new Error(`Timed out adding job to ${queue}`)),
+          opts.timeoutMs ?? 3000,
+        );
       }),
     ]);
   } finally {

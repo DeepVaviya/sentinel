@@ -1,0 +1,72 @@
+name: sentinel-observability
+x-defaults: &defaults
+  restart: unless-stopped
+  stop_grace_period: 20s
+  networks: [signals]
+  logging: {options: {max-size: 5m, max-file: '2'}}
+x-probe: &probe
+  interval: 15s
+  timeout: 4s
+  retries: 3
+  start_period: 25s
+services:
+  jaeger:
+    <<: *defaults
+    build:
+      context: .
+      args: { BASE: 'cr.jaegertracing.io/jaegertracing/jaeger:2.23.0' }
+    mem_limit: 512m
+    command: ['--config=/etc/jaeger/sentinel.yaml']
+    volumes: ['./jaeger/config.yaml:/etc/jaeger/sentinel.yaml:ro']
+    environment:
+      OBS_TRACE_LIMIT: ${OBS_TRACE_LIMIT:-5000}
+      GOMEMLIMIT: 375MiB
+    ports: ['127.0.0.1:16686:16686']
+    healthcheck:
+      <<: *probe
+      test: [CMD, /busybox, wget, -q, -O, /dev/null, 'http://127.0.0.1:16686/api/v3/services']
+  collector:
+    <<: *defaults
+    build:
+      context: .
+      args: { BASE: 'otel/opentelemetry-collector-contrib:0.140.0' }
+    mem_limit: 384m
+    command: ['--config=/etc/otelcol-contrib/config.yaml']
+    environment:
+      OBS_BATCH_TIMEOUT: ${OBS_BATCH_TIMEOUT:-2s}
+    volumes: ['./otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro']
+    ports: ['127.0.0.1:4317:4317','127.0.0.1:4318:4318','127.0.0.1:13133:13133','127.0.0.1:8889:8889']
+    healthcheck:
+      <<: *probe
+      test: [CMD, /busybox, wget, -q, -O, /dev/null, 'http://127.0.0.1:13133/']
+  prometheus:
+    <<: *defaults
+    image: prom/prometheus:v3.5.0
+    mem_limit: 512m
+    command: ['--config.file=/etc/prometheus/prometheus.yml','--storage.tsdb.path=/prometheus','--storage.tsdb.retention.time=${OBS_RETENTION:-7d}','--storage.tsdb.retention.size=1GB']
+    ports: ['127.0.0.1:9090:9090']
+    volumes: ['./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro','metrics:/prometheus']
+    healthcheck:
+      <<: *probe
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9090/-/ready']
+  grafana:
+    <<: *defaults
+    image: grafana/grafana:12.3.1
+    mem_limit: 384m
+    environment:
+      GF_SECURITY_ADMIN_USER: ${OBS_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${OBS_GRAFANA_PASSWORD:?Run npm run obs:setup first}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+    ports: ['127.0.0.1:3001:3000']
+    volumes: ['grafana:/var/lib/grafana','./grafana/provisioning:/etc/grafana/provisioning:ro','./grafana/dashboards:/var/lib/sentinel:ro']
+    healthcheck:
+      <<: *probe
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/api/health']
+networks:
+  signals: {}
+volumes:
+  metrics: {}
+  grafana: {}

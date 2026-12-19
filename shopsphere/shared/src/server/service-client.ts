@@ -1,3 +1,4 @@
+import { observer } from './observability.js';
 import { performance } from 'node:perf_hooks';
 import type { ApiErrorBody } from '../index.js';
 import type { AuthUser } from './app.js';
@@ -69,6 +70,11 @@ export class ServiceClient {
     if (call.body !== undefined) headers['content-type'] = 'application/json';
 
     const start = performance.now();
+    const span =
+      path === '/ready' || path === '/health'
+        ? undefined
+        : observer.span(method + ' ' + this.opts.target, 2, { 'peer.service': this.opts.target });
+    if (span) headers.traceparent = span.header;
     let status = 0;
     let outcome = 'ok';
     try {
@@ -85,7 +91,9 @@ export class ServiceClient {
         try {
           body = JSON.parse(text);
         } catch {
-          body = { error: { code: 'DEPENDENCY_ERROR', message: `${this.opts.target} returned invalid JSON` } };
+          body = {
+            error: { code: 'DEPENDENCY_ERROR', message: `${this.opts.target} returned invalid JSON` },
+          };
         }
       }
       outcome = status >= 500 ? 'server_error' : status >= 400 ? 'client_error' : 'ok';
@@ -111,12 +119,17 @@ export class ServiceClient {
         this.opts.target,
       );
     } finally {
+      span?.finish(!status || status >= 500, undefined, { 'http.response.status_code': status });
       const ms = performance.now() - start;
       if (ctx) {
         ctx.deps.calls++;
         ctx.deps.ms += ms;
       }
-      this.opts.metrics.observe('dependency_request_duration_ms', { target: this.opts.target, method, outcome }, ms);
+      this.opts.metrics.observe(
+        'dependency_request_duration_ms',
+        { target: this.opts.target, method, outcome },
+        ms,
+      );
       this.opts.metrics.inc('dependency_requests_total', { target: this.opts.target, outcome });
       this.opts.logger.debug(
         {
@@ -139,9 +152,14 @@ export class ServiceClient {
     const res = await this.raw(method, path, call);
     if (res.status >= 400) {
       const err = (res.body as ApiErrorBody | null)?.error;
-      if (err?.code)
-        throw new HttpError(res.status, err.code, err.message, err.details, this.opts.target);
-      throw new HttpError(502, 'DEPENDENCY_ERROR', `${this.opts.target} returned HTTP ${res.status}`, undefined, this.opts.target);
+      if (err?.code) throw new HttpError(res.status, err.code, err.message, err.details, this.opts.target);
+      throw new HttpError(
+        502,
+        'DEPENDENCY_ERROR',
+        `${this.opts.target} returned HTTP ${res.status}`,
+        undefined,
+        this.opts.target,
+      );
     }
     return res.body as T;
   }

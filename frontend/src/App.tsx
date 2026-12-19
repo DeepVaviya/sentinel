@@ -15,6 +15,7 @@ const SimulationLabPage = lazy(() => import('@/pages/simulation-lab-page'));
 const SettingsPage = lazy(() => import('@/pages/settings-page'));
 const NotFoundPage = lazy(() => import('@/pages/not-found-page'));
 // Phase 3: live monitoring (real SDK telemetry)
+const ObservabilityPage = lazy(() => import('@/pages/live/observability-page'));
 const LiveOverviewPage = lazy(() => import('@/pages/live/live-overview-page'));
 const LiveServicesPage = lazy(() => import('@/pages/live/services-page'));
 const LiveApiPage = lazy(() => import('@/pages/live/api-performance-page'));
@@ -62,6 +63,7 @@ const router = createBrowserRouter([
       { path: 'incidents/:incidentId', element: <IncidentDetailPage /> },
       { path: 'simulation', element: <SimulationLabPage /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: 'live/observability/:view', element: <ObservabilityPage /> },
       { path: 'live', element: <LiveOverviewPage /> },
       { path: 'live/services', element: <LiveServicesPage /> },
       { path: 'live/api', element: <LiveApiPage /> },

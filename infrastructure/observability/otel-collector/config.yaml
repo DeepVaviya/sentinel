@@ -1,0 +1,58 @@
+extensions:
+  health_check: {endpoint: '0.0.0.0:13133'}
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: '0.0.0.0:4317'}
+      http: {endpoint: '0.0.0.0:4318'}
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 290
+    spike_limit_mib: 55
+  resource:
+    attributes:
+      - {key: service.namespace, action: upsert, value: shopsphere}
+  transform/privacy:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements:
+          - 'keep_keys(attributes, ["service.name","service.namespace","service.version","service.instance.id","deployment.environment.name"])'
+      - context: span
+        statements:
+          - 'keep_keys(attributes, ["http.route","http.response.status_code","peer.service","sentinel.correlation_id","db.system.name","db.operation.name","db.collection.name","messaging.destination.name","job.attempt","error.type"])'
+          - 'set(status.message, "")'
+      - context: spanevent
+        statements:
+          - 'keep_keys(attributes, ["exception.type"])'
+    metric_statements:
+      - context: resource
+        statements:
+          - 'keep_keys(attributes, ["service.name","service.namespace","service.version","service.instance.id","deployment.environment.name"])'
+      - context: datapoint
+        statements:
+          - 'keep_keys(attributes, ["service","method","route","status","collection","op","queue","state","outcome","result"])'
+  batch: {timeout: '${env:OBS_BATCH_TIMEOUT}', send_batch_size: 512, send_batch_max_size: 1024}
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls: {insecure: true}
+    timeout: 4s
+    sending_queue: {enabled: true, num_consumers: 2, queue_size: 64}
+    retry_on_failure: {enabled: true, initial_interval: 1s, max_interval: 10s, max_elapsed_time: 60s}
+  prometheus:
+    endpoint: '0.0.0.0:8889'
+    metric_expiration: 60s
+    enable_open_metrics: false
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus: {host: '0.0.0.0', port: 8888}
+  pipelines:
+    traces: {receivers: [otlp], processors: [memory_limiter, resource, transform/privacy, batch], exporters: [otlp/jaeger]}
+    metrics: {receivers: [otlp], processors: [memory_limiter, resource, transform/privacy, batch], exporters: [prometheus]}

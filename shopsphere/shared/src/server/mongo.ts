@@ -1,3 +1,4 @@
+import { observer } from './observability.js';
 import { performance } from 'node:perf_hooks';
 import mongoose, { type Connection, type Schema } from 'mongoose';
 import { currentContext, round1 } from './context.js';
@@ -79,12 +80,28 @@ export class MongoHandle {
       ctx.db.ops++;
       ctx.db.ms += ms;
     }
+    observer
+      .span(
+        op + ' ' + collection,
+        2,
+        { 'db.system.name': 'mongodb', 'db.operation.name': op, 'db.collection.name': collection },
+        undefined,
+        ms,
+      )
+      ?.finish(!ok);
     this.opts.metrics.observe('db_operation_duration_ms', { collection, op }, ms);
     this.opts.metrics.sentinel?.recordDb(collection, op === 'save' ? 'insertOne' : op, ms, ok);
     if (!ok) this.opts.metrics.inc('db_operation_errors_total', { collection, op });
     if (ms >= this.opts.slowMs) {
+      this.opts.metrics.inc('db_slow_total', { collection, op });
       this.opts.logger.warn(
-        { event: 'slow_db_operation', collection, op, durationMs: round1(ms), correlationId: ctx?.correlationId },
+        {
+          event: 'slow_db_operation',
+          collection,
+          op,
+          durationMs: round1(ms),
+          correlationId: ctx?.correlationId,
+        },
         `Slow database operation ${collection}.${op} (${round1(ms)} ms)`,
       );
     }
@@ -101,15 +118,14 @@ export class MongoHandle {
     s.post([...QUERY_OPS], function (this: QueryLike) {
       record(collectionOf(this), this.op ?? 'query', this.__ssStart, true);
     });
-    s.post([...QUERY_OPS], { errorHandler: true }, function (
-      this: QueryLike,
-      err: Error,
-      _res: unknown,
-      next: (err?: Error) => void,
-    ) {
-      record(collectionOf(this), this.op ?? 'query', this.__ssStart, false);
-      next(err);
-    });
+    s.post(
+      [...QUERY_OPS],
+      { errorHandler: true },
+      function (this: QueryLike, err: Error, _res: unknown, next: (err?: Error) => void) {
+        record(collectionOf(this), this.op ?? 'query', this.__ssStart, false);
+        next(err);
+      },
+    );
     s.pre('aggregate', function (this: AggregateLike) {
       this.__ssStart = performance.now();
     });
@@ -122,6 +138,22 @@ export class MongoHandle {
     s.post('save', function (this: DocLike) {
       record(this.collection?.collectionName ?? 'unknown', 'save', this.$locals.__ssStart as number, true);
     });
+    s.post(
+      'aggregate',
+      { errorHandler: true },
+      function (this: AggregateLike, err: Error, _res: unknown, next: (err: Error) => void) {
+        record(this._model?.collection?.collectionName ?? 'unknown', 'aggregate', this.__ssStart, false);
+        next(err);
+      },
+    );
+    s.post(
+      'save',
+      { errorHandler: true },
+      function (this: DocLike, err: Error, _res: unknown, next: (err: Error) => void) {
+        record(this.collection?.collectionName ?? 'unknown', 'save', this.$locals.__ssStart as number, false);
+        next(err);
+      },
+    );
     return schema;
   }
 
@@ -140,6 +172,15 @@ export class MongoHandle {
             serverSelectionTimeoutMS: 5000,
             maxPoolSize: 20,
           });
+          if (observer.enabled) {
+            let used = 0;
+            observer.metric('gauge', 'db_pool_size', {}, 20);
+            const pool = this.conn.getClient();
+            pool.on('connectionCheckedOut', () => observer.metric('gauge', 'db_pool_used', {}, ++used));
+            pool.on('connectionCheckedIn', () =>
+              observer.metric('gauge', 'db_pool_used', {}, (used = Math.max(0, used - 1))),
+            );
+          }
           await Promise.all(Object.values(this.conn.models).map((m) => m.createIndexes()));
           this.opts.logger.info(
             { uri: redactUri(this.opts.uri), db: this.opts.dbName },
@@ -162,7 +203,7 @@ export class MongoHandle {
 
   async ping(): Promise<void> {
     if (!this.ready || !this.conn.db) throw new Error('not connected');
-    await this.conn.db.admin().ping();
+    await this.conn.db.admin().ping({ timeoutMS: 1000 });
   }
 
   async close(): Promise<void> {

@@ -1,3 +1,4 @@
+import { observer, traceFields } from './observability.js';
 import {
   SentinelClient,
   SentinelConfigError,
@@ -18,11 +19,17 @@ export type { SentinelClient };
  * is off (SENTINEL_ENABLED not true) or misconfigured. ShopSphere never fails to start because of
  * monitoring, and keeps working when Sentinel is offline: the SDK buffers, retries and drops (counted).
  */
-export function createMonitoring(config: ShopConfig, serviceName: string, logger: Logger): SentinelClient | null {
+export function createMonitoring(
+  config: ShopConfig,
+  serviceName: string,
+  logger: Logger,
+): SentinelClient | null {
   const s = config.sentinel;
   if (!s.enabled) return null;
   if (!s.apiKey || !s.projectId || !s.endpoint) {
-    logger.warn('SENTINEL_ENABLED=true but SENTINEL_API_KEY, SENTINEL_PROJECT_ID or SENTINEL_ENDPOINT is empty: monitoring disabled. Run `npm run monitor:setup`.');
+    logger.warn(
+      'SENTINEL_ENABLED=true but SENTINEL_API_KEY, SENTINEL_PROJECT_ID or SENTINEL_ENDPOINT is empty: monitoring disabled. Run `npm run monitor:setup`.',
+    );
     return null;
   }
   try {
@@ -33,6 +40,7 @@ export function createMonitoring(config: ShopConfig, serviceName: string, logger
       endpoint: s.endpoint,
       serviceName,
       serviceVersion: SHOP_VERSION,
+      ...(observer.enabled ? { logLevel: 'info' as const } : {}),
       environment: (s.environment as ServiceEnvironment | undefined) ?? 'development',
       flushIntervalMs: s.flushIntervalMs,
       systemIntervalMs: s.systemIntervalMs,
@@ -44,10 +52,20 @@ export function createMonitoring(config: ShopConfig, serviceName: string, logger
     // Correlation ids come from ShopSphere's own request/job context.
     setContextProvider(() => {
       const ctx = currentContext();
-      return ctx ? { correlationId: ctx.correlationId, requestId: ctx.requestId, parentRequestId: ctx.parentRequestId } : undefined;
+      return ctx
+        ? {
+            ...traceFields(),
+            correlationId: ctx.correlationId,
+            requestId: ctx.requestId,
+            parentRequestId: ctx.parentRequestId,
+          }
+        : undefined;
     });
     client.start();
-    logger.info({ event: 'sentinel_sdk', endpoint: s.endpoint, environment: client.config.environment }, 'Sentinel monitoring enabled');
+    logger.info(
+      { event: 'sentinel_sdk', endpoint: s.endpoint, environment: client.config.environment },
+      'Sentinel monitoring enabled',
+    );
     return client;
   } catch (err) {
     const issues = err instanceof SentinelConfigError ? err.issues.join('; ') : (err as Error).message;
@@ -58,7 +76,9 @@ export function createMonitoring(config: ShopConfig, serviceName: string, logger
 
 /** Route label used by both the access log and Sentinel (never the raw path with ids). */
 export function routeLabel(req: Request, res: Response): string {
-  return req.route?.path ? `${req.baseUrl}${String(req.route.path)}` : ((res.locals.routeLabel as string | undefined) ?? 'unmatched');
+  return req.route?.path
+    ? `${req.baseUrl}${String(req.route.path)}`
+    : ((res.locals.routeLabel as string | undefined) ?? 'unmatched');
 }
 
 /** SDK request middleware wired to ShopSphere's route labels, error classes and correlation context. */
@@ -68,7 +88,14 @@ export function monitoringMiddleware(client: SentinelClient): RequestHandler {
     errorClassResolver: (_req, res) => res.locals.errorClass as string | undefined,
     contextResolver: (_req, res) => {
       const ctx = res.locals.ctx as RequestContext | undefined;
-      return ctx ? { correlationId: ctx.correlationId, requestId: ctx.requestId, parentRequestId: ctx.parentRequestId } : undefined;
+      return ctx
+        ? {
+            ...traceFields(res.locals.otel?.header),
+            correlationId: ctx.correlationId,
+            requestId: ctx.requestId,
+            parentRequestId: ctx.parentRequestId,
+          }
+        : undefined;
     },
   });
 }

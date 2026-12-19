@@ -1,4 +1,12 @@
-import type { Address, Order, OrderStatus, PaymentMethod, PaymentStatus, StatusEvent } from '@shopsphere/shared';
+import type {
+  NotificationTemplate,
+  Address,
+  Order,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  StatusEvent,
+} from '@shopsphere/shared';
 import { iso } from '@shopsphere/shared/server';
 
 export interface AddressLean {
@@ -50,6 +58,12 @@ export interface OrderLean {
   reservationId: string;
   cancelReason?: string | null;
   pendingCompensation?: { action: 'release' | 'restock' | 'refund' | 'collect'; ref: string; at: Date }[];
+  pendingNotifications?: {
+    template: NotificationTemplate;
+    dedupe: string;
+    vars: Record<string, string | number>;
+  }[];
+  cartCleanup?: { productId: string; lineKey: string | null; through: number }[];
   followUps?: { queued?: boolean; confirmationSentAt?: Date | null };
   createdAt?: Date;
   updatedAt?: Date;
@@ -60,6 +74,7 @@ export function toOrder(o: OrderLean): Order {
   return {
     id: o._id.toString(),
     orderNumber: o.orderNumber,
+    cartCleanupPending: !!o.cartCleanup?.length && o.statusHistory.some((e) => e.status === 'CONFIRMED'),
     userId: o.userId,
     customer: { name: o.customer.name, email: o.customer.email },
     items: o.items.map((i) => ({

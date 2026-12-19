@@ -8,7 +8,11 @@ import { useSession } from './session';
 
 export function useCart() {
   const { user } = useSession();
-  return useQuery({ queryKey: keys.cart, queryFn: () => api<CartView>('/cart'), enabled: !!user });
+  return useQuery({
+    queryKey: keys.cart,
+    queryFn: () => api<CartView>('/cart'),
+    enabled: user?.role === 'customer',
+  });
 }
 
 export function useWishlist() {
@@ -16,7 +20,7 @@ export function useWishlist() {
   return useQuery({
     queryKey: keys.wishlist,
     queryFn: () => api<{ items: ProductSummary[] }>('/wishlist'),
-    enabled: !!user,
+    enabled: user?.role === 'customer',
   });
 }
 
@@ -26,7 +30,7 @@ export function useRequireLogin() {
   const navigate = useNavigate();
   const location = useLocation();
   return () => {
-    if (user) return true;
+    if (user) return user.role === 'customer';
     navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
     toast('Sign in to continue', { description: 'Your cart and wishlist are saved to your account.' });
     return false;

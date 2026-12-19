@@ -34,3 +34,10 @@ export const PAYMENT_STATUS_STYLE: Record<PaymentStatus, { tone: Tone; icon: Luc
   refunded: { tone: 'info', icon: RotateCcw },
   voided: { tone: 'neutral', icon: XCircle },
 };
+
+export function historyIcon(status: OrderStatus, current: boolean) {
+  if (status === 'CANCELLED' || status === 'PAYMENT_FAILED') return ORDER_STATUS_STYLE[status].icon;
+  return !current || status === 'CONFIRMED' || status === 'DELIVERED'
+    ? CheckCircle2
+    : ORDER_STATUS_STYLE[status].icon;
+}
