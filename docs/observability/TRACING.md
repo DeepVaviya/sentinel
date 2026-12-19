@@ -1,0 +1,9 @@
+# Reading a checkout trace
+
+The gateway extracts a validated W3C version 00 traceparent or begins a new trace. ServiceClient injects a new child context into internal fetch calls. Existing request and correlation IDs remain independent. Only opaque identifiers travel with BullMQ jobs. Each attempt gets its own consumer span. Job IDs, options, deduplication and payment logic are unchanged. Long courier delays can dominate end-to-end wall time.
+
+The console reads Jaeger's v3 HTTP result envelopes and OTLP resource spans, accepts hex and protobuf base64 IDs, groups by trace and deduplicates by span. Duration is latest end minus earliest start. Overlapping children are not summed. Missing parents appear as roots. Service links require an observed parent across a service boundary or a measured database span. Hits and errors describe the returned sample, never full traffic. Searches inspect at most 40 traces before sorting, with 10 shown per page. Exact IDs bypass the time search. For storage that rejects unscoped queries, select a service explicitly. The fallback uses gateway traces.
+
+Routes come from Express templates or gateway rules. Database spans contain the operation and collection. Redis spans carry no keys. The exporter receives no raw headers, request bodies, database filter values, payment details or exception stacks. Collector processors restrict attributes again. The SDK forwards bounded sanitized logs, including request summaries when OTLP is enabled. Errors carry trace references where context exists. Log Explorer refreshes via Socket.IO invalidation and polling. A sampled-out, expired or unexported trace may have logs but no waterfall.
+
+For an incident, open Related evidence. Compare the metric timeline with trace timing, deployment metadata and logs. Large bars can include child work. A repeated operation may indicate a loop, but counts alone cannot establish N+1 behaviour.

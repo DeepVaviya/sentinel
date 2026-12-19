@@ -9,6 +9,7 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./bootstrap": "./src/server/bootstrap.ts",
     "./server": {
       "types": "./src/server/index.ts",
       "default": "./src/server/index.ts"

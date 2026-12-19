@@ -17,7 +17,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  if (user && !login.isPending) return <Navigate to={next} replace />;
+  if (user && !login.isPending) return <Navigate to={user.role === 'admin' ? '/admin' : next} replace />;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -32,7 +32,7 @@ export default function LoginPage() {
     login.mutate(parsed.data, {
       onSuccess: ({ user: u }) => {
         toast.success(`Welcome back, ${u.name.split(' ')[0]}`);
-        navigate(next, { replace: true });
+        navigate(u.role === 'admin' ? '/admin' : next, { replace: true });
       },
       onError: (err) => {
         if (err instanceof ApiError && err.status === 400) setErrors(err.fieldErrors());

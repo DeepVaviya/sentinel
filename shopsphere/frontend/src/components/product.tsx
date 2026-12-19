@@ -1,3 +1,4 @@
+import { useSession } from '@/hooks/session';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { motion } from 'motion/react';
@@ -82,7 +83,7 @@ export function Price({
 }
 
 export function Rating({ rating, count }: { rating: number; count: number }) {
-  if (!count) return <span className="text-xs text-subtle">No ratings yet</span>;
+  if (!count) return <span className="text-xs text-subtle">No reviews yet</span>;
   return (
     <span className="inline-flex items-center gap-1 text-[13px] text-ink-2">
       <Star className="size-3.5 fill-amber-400 text-amber-400" aria-hidden />
@@ -103,6 +104,8 @@ export function WishlistButton({ productId, className }: { productId: string; cl
   const wishlist = useWishlist();
   const { save, unsave } = useWishlistMutations();
   const requireLogin = useRequireLogin();
+  const { user } = useSession();
+  if (user?.role === 'admin') return null;
   const saved = !!wishlist.data?.items.some((p) => p.id === productId);
   const busy = save.isPending || unsave.isPending;
   return (
@@ -129,6 +132,7 @@ export function WishlistButton({ productId, className }: { productId: string; cl
 }
 
 export function ProductCard({ product, index = 0 }: { product: ProductSummary; index?: number }) {
+  const { user } = useSession();
   const { add } = useCartMutations();
   const requireLogin = useRequireLogin();
   const off = discountPercent(product.price, product.mrp);
@@ -175,7 +179,7 @@ export function ProductCard({ product, index = 0 }: { product: ProductSummary; i
           <Price price={product.price} mrp={product.mrp} size="sm" />
           <button
             type="button"
-            disabled={soldOut || add.isPending}
+            disabled={user?.role === 'admin' || soldOut || add.isPending}
             onClick={() => requireLogin() && add.mutate({ productId: product.id })}
             aria-label={soldOut ? `${product.name} is out of stock` : `Add ${product.name} to cart`}
             className="grid size-9 shrink-0 place-items-center rounded-full border border-line-strong bg-surface text-ink transition hover:border-ink hover:bg-ink hover:text-paper disabled:pointer-events-none disabled:opacity-40"

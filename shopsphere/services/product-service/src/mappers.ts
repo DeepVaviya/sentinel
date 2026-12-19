@@ -14,6 +14,8 @@ export interface ProductLean {
   images?: ProductImage[];
   tags?: string[];
   attributes?: Map<string, string> | Record<string, string> | null;
+  verifiedRating?: number;
+  verifiedCount?: number;
   rating?: number;
   ratingCount?: number;
   stock: number;
@@ -44,8 +46,10 @@ export function toSummary(p: ProductLean): ProductSummary {
     mrp: p.mrp,
     image: images[0] ?? null,
     images: images.slice(0, 2),
-    rating: p.rating ?? 0,
-    ratingCount: p.ratingCount ?? 0,
+    rating: p.verifiedRating ?? 0,
+    demoRating: p.ratingCount ? { rating: p.rating ?? 0, count: p.ratingCount } : undefined,
+    ratingSource: 'verified',
+    ratingCount: p.verifiedCount ?? 0,
     stock: p.stock,
     featured: p.featured ?? false,
     active: p.active ?? true,

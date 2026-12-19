@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'express';
 import type { SentinelClient } from '../core/client.js';
-import { CORRELATION_HEADER, PARENT_REQUEST_HEADER, REQUEST_ID_HEADER, runWithContext, safeId } from '../core/context.js';
+import {
+  CORRELATION_HEADER,
+  PARENT_REQUEST_HEADER,
+  REQUEST_ID_HEADER,
+  runWithContext,
+  safeId,
+} from '../core/context.js';
 import type { TelemetryContext } from '../types/index.js';
-import { matchesPath, normalizePath } from '../utils/index.js';
+import { matchesPath, normalizePath, nowIso } from '../utils/index.js';
 
 export interface ExpressMiddlewareOptions {
   /**
@@ -22,14 +28,6 @@ export interface ExpressMiddlewareOptions {
 
 const CAPTURED = Symbol.for('sentinel.errorCaptured');
 
-function safeCall<T>(fn: () => T): T | undefined {
-  try {
-    return fn();
-  } catch {
-    return undefined;
-  }
-}
-
 function defaultRoute(req: Request): string {
   const routePath = (req.route as { path?: unknown } | undefined)?.path;
   if (typeof routePath === 'string') return `${req.baseUrl}${routePath}` || '/';
@@ -41,13 +39,18 @@ function defaultRoute(req: Request): string {
  * correlation ids. It reads only the method, path and correlation headers: never bodies, cookies,
  * authorization headers or query values.
  */
-export function expressMiddleware(client: SentinelClient, opts: ExpressMiddlewareOptions = {}): RequestHandler {
+export function expressMiddleware(
+  client: SentinelClient,
+  opts: ExpressMiddlewareOptions = {},
+): RequestHandler {
   return function sentinelMiddleware(req, res, next) {
     if (!client.enabled) return next();
-    const path = (req.originalUrl || req.url).split('?')[0] ?? '/';
+    const url = req.originalUrl || req.url;
+    const q = url.indexOf('?');
+    const path = q < 0 ? url : url.slice(0, q);
     if (matchesPath(path, client.config.ignorePaths)) return next();
 
-    const start = process.hrtime.bigint();
+    const start = performance.now();
     const startedAt = Date.now();
     client.requestStarted();
 
@@ -57,25 +60,29 @@ export function expressMiddleware(client: SentinelClient, opts: ExpressMiddlewar
       client.requestFinished();
       const aborted = !res.writableFinished;
       try {
-        const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+        const durationMs = performance.now() - start;
         const route = (opts.routeResolver?.(req, res) ?? defaultRoute(req)) || '/';
         // A 404 that matched no route is folded into one label so scans cannot explode cardinality.
         const label = res.statusCode === 404 && !req.route && !opts.routeResolver ? '[unmatched]' : route;
         const status = aborted ? 499 : res.statusCode;
         client.recordHttp(req.method, label, status, durationMs, aborted);
+        const ctx = opts.contextResolver ? opts.contextResolver(req, res) : captured;
         if (status >= 500 && !(res.locals as Record<symbol, unknown>)[CAPTURED]) {
           const errorClass = opts.errorClassResolver?.(req, res) ?? `HTTP_${status}`;
-          client.captureError(Object.assign(new Error(`${req.method} ${label} responded ${status}`), { name: 'HttpError' }), {
-            status,
-            method: req.method,
-            route: label,
-            errorClass,
-          });
+          client.captureError(
+            Object.assign(new Error(`${req.method} ${label} responded ${status}`), { name: 'HttpError' }),
+            {
+              status,
+              method: req.method,
+              route: label,
+              errorClass,
+              ...ctx,
+            },
+          );
         }
-        const ctx = ctxOf();
         if (ctx?.correlationId) {
           client.recordSpan({
-            ts: new Date(startedAt).toISOString(),
+            ts: nowIso(startedAt),
             kind: 'http',
             name: label,
             method: req.method,
@@ -99,8 +106,7 @@ export function expressMiddleware(client: SentinelClient, opts: ExpressMiddlewar
           requestId: safeId(req.headers[REQUEST_ID_HEADER]) ?? randomUUID(),
           parentRequestId: safeId(req.headers[PARENT_REQUEST_HEADER]),
         };
-    const ctxOf = () => (opts.contextResolver ? safeCall(() => opts.contextResolver!(req, res)) : captured);
-    res.once('close', finish);
+    res.on('close', finish);
 
     if (!captured) return next();
     runWithContext(captured, next);
@@ -114,7 +120,8 @@ export function expressMiddleware(client: SentinelClient, opts: ExpressMiddlewar
 export function expressErrorHandler(client: SentinelClient): ErrorRequestHandler {
   return function sentinelErrorHandler(err, req, res, next) {
     try {
-      const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 500;
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 500;
       if (client.enabled && status >= 500) {
         (res.locals as Record<symbol, unknown>)[CAPTURED] = true;
         client.captureError(err, { status, method: req.method, route: defaultRoute(req) });

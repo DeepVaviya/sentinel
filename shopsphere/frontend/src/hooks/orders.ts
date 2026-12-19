@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { CheckoutResponse, Order, OrderStatus, Payment } from '@shopsphere/shared';
@@ -9,13 +10,23 @@ import type { PaymentChoiceValue } from '@/components/payment-choice';
 const MOVING: readonly OrderStatus[] = ['PENDING', 'PAYMENT_PROCESSING', 'CONFIRMED', 'SHIPPED'];
 
 export function useOrder(id: string) {
-  return useQuery({
+  const qc = useQueryClient();
+  const result = useQuery({
     queryKey: keys.order(id),
     queryFn: () => api<Order>(`/orders/${id}`),
-    refetchInterval: (q) => (q.state.data && MOVING.includes(q.state.data.status) ? 10_000 : false),
+    refetchInterval: (q) =>
+      q.state.data && (q.state.data.cartCleanupPending || MOVING.includes(q.state.data.status))
+        ? 10_000
+        : false,
   });
+  const pending = result.data?.cartCleanupPending;
+  const status = result.data?.status;
+  useEffect(() => {
+    if (status && ['CONFIRMED', 'SHIPPED', 'DELIVERED'].includes(status))
+      void qc.invalidateQueries({ queryKey: keys.cart });
+  }, [status, pending, qc]);
+  return result;
 }
-
 export function useOrderPayments(id: string, status?: OrderStatus) {
   return useQuery({
     queryKey: [...keys.orderPayments(id), status],
@@ -40,9 +51,11 @@ export function useOrderActions(id: string) {
       onError: (err) => toast.error(errorMessage(err, 'The order could not be cancelled')),
     }),
     retry: useMutation({
-      mutationFn: (choice: PaymentChoiceValue) =>
+      mutationFn: (choice: PaymentChoiceValue & { quote: string }) =>
         api<CheckoutResponse>(`/orders/${id}/retry-payment`, { method: 'POST', body: choice }),
-      onSuccess: ({ order }) => {
+      onSuccess: async ({ order }) => {
+        await qc.cancelQueries({ queryKey: keys.cart });
+        await qc.invalidateQueries({ queryKey: keys.cart, refetchType: 'all' });
         refresh(order);
         if (order.status === 'CONFIRMED') toast.success('Payment successful (simulated)');
         else toast.error(order.payment.lastFailureReason ?? 'The payment did not go through');

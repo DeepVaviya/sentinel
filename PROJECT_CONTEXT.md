@@ -2,9 +2,11 @@
 
 This file lets a developer or AI coding agent pick up Sentinel AI in a new session without re-reading the whole codebase. Keep it current when architecture, conventions or phase status change.
 
-_Last updated: 2026-12-17 · Sentinel 0.2.0 + ShopSphere 0.1.0 + SDK 0.3.0 · Phases 1 and 2 complete, Phase 3 complete._
+_Last updated 2026-12-20 · Phase 4 source implemented. Local runtime validation and the SDK overhead goal are open._
 
 ---
+
+See [the stabilization report](docs/stabilization.md) before modifying checkout, live health or the SDK. Service ownership is unchanged. Live monitoring performs bounded read-only dependency checks. Its evidence can close an incident but cannot execute infrastructure recovery. Checkout and retries compare the displayed quote with fresh catalogue data, and product reservations lock the accepted prices. Failed payments release stock. Admin accounts can preview products and moderate reviews. Only delivered checkout orders qualify customers to review.
 
 ## 1. Vision
 
@@ -180,8 +182,6 @@ Phase 3: `npm run sdk:build | sdk:test | sdk:typecheck | benchmark:sdk | monitor
 
 See README › Current limitations: simulated data only, derived error rate, synthetic-only model evaluation, no invitations UI, simulations stop on restart, a single process without a Socket.IO Redis adapter, and manual UI testing.
 
-## 14. Next phase (Phase 4: OpenTelemetry and real application monitoring)
+## 14. Phase 4 observability
 
-- OpenTelemetry traces and metrics from ShopSphere, plus Log Explorer and Distributed Traces pages.
-- The Phase 3 span model is the starting point: `correlationId`, `requestId`, `parentRequestId`, kind, name and duration. So is the context module (`packages/monitoring-sdk/src/core/context.ts`); an OTel bridge can map these to trace and span ids.
-- Keep the Phase 3 rules: live data never mixes with simulation, there is no ML diagnosis of real telemetry until a model is trained and evaluated on real data (Phases 5–7), and there is no automatic recovery (Phase 9).
+See [architecture](docs/observability/ARCHITECTURE.md) and [Windows verification](docs/observability/MANUAL_TESTING.md). The stack binds once to the existing SDK project. Keep the isolated Node adapter under infrastructure/observability/node separate from the root workspace. Load bootstrap before the service factory. Rebuild the SDK for changes to the optional Redis observer and trace references. Live reads are scoped by organization and project. The graph counts only sampled inter-service or database spans. Prometheus supplies reliability and Grafana metrics. SDK live rules remain the only source of incidents. No new ML labels, diagnosis, recovery or 3D work is included. The 5% overhead target remains open.

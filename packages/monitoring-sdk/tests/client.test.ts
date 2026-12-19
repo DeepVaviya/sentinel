@@ -164,7 +164,9 @@ describe('Sentinel facade', () => {
   });
 
   it('init throws on invalid explicit config', () => {
-    expect(() => Sentinel.init({ projectId: 'nope', apiKey: 'k', endpoint: 'x', serviceName: 's', enabled: true })).toThrow(/Invalid Sentinel SDK configuration/);
+    expect(() =>
+      Sentinel.init({ projectId: 'nope', apiKey: 'k', endpoint: 'x', serviceName: 's', enabled: true }),
+    ).toThrow(/Invalid Sentinel SDK configuration/);
   });
 });
 
@@ -200,10 +202,14 @@ describe('express middleware', () => {
       throw Object.assign(new Error('db password=hunter2 failed'), { status: 500 });
     });
     app.use(expressErrorHandler(c));
-    app.use(((_err, _req, res, _next) => void res.status(500).json({ error: 'x' })) as express.ErrorRequestHandler);
+    app.use(
+      ((_err, _req, res, _next) => void res.status(500).json({ error: 'x' })) as express.ErrorRequestHandler,
+    );
     const { base, close } = await serve(app);
     try {
-      const r = await fetch(`${base}/items/65f1a2b3c4d5e6f708192a3b?token=secret`, { headers: { 'x-correlation-id': 'corr-abc', cookie: 'sid=1', authorization: 'Bearer zzz' } });
+      const r = await fetch(`${base}/items/65f1a2b3c4d5e6f708192a3b?token=secret`, {
+        headers: { 'x-correlation-id': 'corr-abc', cookie: 'sid=1', authorization: 'Bearer zzz' },
+      });
       expect(await r.json()).toEqual({ ok: 'corr-abc' });
       await fetch(`${base}/items/2`);
       await fetch(`${base}/boom`);
@@ -291,12 +297,41 @@ describe('integrations', () => {
   it('records BullMQ job duration, failures, retries and journey spans', () => {
     const c = track(makeClient());
     const handlers: Record<string, (job: unknown) => void> = {};
-    const worker = { name: 'emails', on: (ev: string, fn: (job: never) => void) => (handlers[ev] = fn as (job: unknown) => void) };
+    const worker = {
+      name: 'emails',
+      on: (ev: string, fn: (job: never) => void) => (handlers[ev] = fn as (job: unknown) => void),
+    };
     instrumentWorker(c, worker);
-    handlers.completed!({ processedOn: 1000, finishedOn: 1040, attemptsMade: 1, data: { meta: { correlationId: 'corr-9' }, secret: 'payload' } });
+    handlers.completed!({
+      processedOn: 1000,
+      finishedOn: 1040,
+      attemptsMade: 1,
+      data: { meta: { correlationId: 'corr-9' }, secret: 'payload' },
+    });
     handlers.failed!({ processedOn: 1000, finishedOn: 1010, attemptsMade: 2, data: {} });
     const ev = c.queues.drain()!;
     expect(ev.jobs[0]).toMatchObject({ queue: 'emails', completed: 1, failed: 1, retried: 1, count: 2 });
     expect(c.status().buffered).toBe(1); // one span for the correlated job
   });
+});
+
+it('reports idle dependencies, bounded recent loss, retry causes and delivery metadata', async () => {
+  const { fetchImpl, calls } = stubFetch();
+  const c = track(makeClient({ maxQueueSize: 10 }, { fetchImpl }));
+  c.setDbConnection('disconnected');
+  c.setCacheConnection('connecting');
+  c.recordDbProbe(false, 12);
+  await c.flush();
+  expect(calls[0]!.body.events).toMatchObject([{ type: 'db', operations: [] }, { type: 'cache' }]);
+  expect(calls[0]!.body.sdk.counters.probe.ok).toBe(false);
+  for (let i = 0; i < 30; i++) c.captureError(new Error('example'));
+  expect(c.status()).toMatchObject({
+    overflow: 20,
+    capacity: 10,
+    recentDrops: 20,
+    lastCause: 'queue full',
+    buffered: 10,
+  });
+  await c.heartbeat();
+  expect(calls.at(-1)!.body.sdk.counters.lastDelivery).toBeTruthy();
 });

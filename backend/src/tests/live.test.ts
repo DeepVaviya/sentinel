@@ -8,8 +8,17 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { HISTOGRAM_BASE_MS, HISTOGRAM_BUCKETS, HISTOGRAM_GROWTH } from '@sentinel/shared';
 import { IngestionKey, LiveIncident, MetricSample, MonitoredService } from '../models/index.js';
-import { defaultThresholds } from '../services/live/monitor.js';
-import { API, addMember, createProject, registerUser, startTestApp, type TestContext, type TestUser } from './helpers.js';
+import { logger } from '../config/logger.js';
+import { LiveMonitor, defaultThresholds } from '../services/live/monitor.js';
+import {
+  API,
+  addMember,
+  createProject,
+  registerUser,
+  startTestApp,
+  type TestContext,
+  type TestUser,
+} from './helpers.js';
 
 let now = Date.now();
 const clock = () => now;
@@ -43,12 +52,28 @@ afterAll(async () => {
 const iso = (t = now) => new Date(t).toISOString();
 
 function identity(name: string, instanceId = randomUUID()) {
-  return { name, version: '1.0.0', environment: 'test', instanceId, hostname: 'h', pid: 1, runtime: 'node v22', startedAt: iso() };
+  return {
+    name,
+    version: '1.0.0',
+    environment: 'test',
+    instanceId,
+    hostname: 'h',
+    pid: 1,
+    runtime: 'node v22',
+    startedAt: iso(),
+  };
 }
-const sdk = { name: '@sentinel-ai/sdk', version: '0.3.0', counters: { droppedEvents: 0, failedBatches: 0, retries: 0, buffered: 0 } };
+const sdk = {
+  name: '@sentinel-ai/sdk',
+  version: '0.3.0',
+  counters: { droppedEvents: 0, failedBatches: 0, retries: 0, buffered: 0 },
+};
 
 function hist(ms: number, count: number): Array<[number, number]> {
-  const i = Math.min(HISTOGRAM_BUCKETS - 1, Math.ceil(Math.log(ms / HISTOGRAM_BASE_MS) / Math.log(HISTOGRAM_GROWTH) - 1e-9));
+  const i = Math.min(
+    HISTOGRAM_BUCKETS - 1,
+    Math.ceil(Math.log(ms / HISTOGRAM_BASE_MS) / Math.log(HISTOGRAM_GROWTH) - 1e-9),
+  );
   return [[i, count]];
 }
 
@@ -58,7 +83,25 @@ function httpEvent(route: string, count: number, s5: number, ms = 20) {
     id: randomUUID(),
     ts: iso(),
     windowSec: 10,
-    routes: [{ method: 'GET', route, count, sumMs: ms * count, minMs: ms, maxMs: ms, p50: ms, p95: ms, p99: ms, hist: hist(ms, count), status2xx: count - s5, status3xx: 0, status4xx: 0, status5xx: s5, aborted: 0 }],
+    routes: [
+      {
+        method: 'GET',
+        route,
+        count,
+        sumMs: ms * count,
+        minMs: ms,
+        maxMs: ms,
+        p50: ms,
+        p95: ms,
+        p99: ms,
+        hist: hist(ms, count),
+        status2xx: count - s5,
+        status3xx: 0,
+        status4xx: 0,
+        status5xx: s5,
+        aborted: 0,
+      },
+    ],
   };
 }
 
@@ -67,7 +110,10 @@ function batch(service: ReturnType<typeof identity>, events: unknown[], batchId 
 }
 
 const post = (path: string, body: unknown, key = apiKey) =>
-  request(ctx.app).post(`${API}/telemetry${path}`).set('Authorization', `Bearer ${key}`).send(body as object);
+  request(ctx.app)
+    .post(`${API}/telemetry${path}`)
+    .set('Authorization', `Bearer ${key}`)
+    .send(body as object);
 
 const live = (path: string, query: Record<string, string> = {}, user = owner) =>
   user.agent.get(`${API}/monitoring/${path}`).query({ projectId: project.id, ...query });
@@ -90,13 +136,28 @@ describe('ingestion keys', () => {
     await viewer.agent.get(`${API}/projects/${project.id}/ingestion-keys`).expect(403);
     const dev = await addMember(ctx.app, owner, 'developer');
     await dev.agent.get(`${API}/projects/${project.id}/ingestion-keys`).expect(200);
-    await dev.agent.post(`${API}/projects/${project.id}/ingestion-keys`).set('X-CSRF-Token', dev.csrf).send({ name: 'x' }).expect(403);
+    await dev.agent
+      .post(`${API}/projects/${project.id}/ingestion-keys`)
+      .set('X-CSRF-Token', dev.csrf)
+      .send({ name: 'x' })
+      .expect(403);
   });
 
   it('revoke and rotate stop the old key immediately', async () => {
-    const created = await owner.agent.post(`${API}/projects/${project.id}/ingestion-keys`).set('X-CSRF-Token', owner.csrf).send({ name: 'temp' }).expect(201);
+    const created = await owner.agent
+      .post(`${API}/projects/${project.id}/ingestion-keys`)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'temp' })
+      .expect(201);
     const key1 = created.body.data.apiKey as string;
-    const hb = { schemaVersion: 1, sentAt: iso(), sdk, service: identity('rot-svc'), activeRequests: 0, uptimeSec: 1 };
+    const hb = {
+      schemaVersion: 1,
+      sentAt: iso(),
+      sdk,
+      service: identity('rot-svc'),
+      activeRequests: 0,
+      uptimeSec: 1,
+    };
     await post('/heartbeat', hb, key1).expect(200);
     const rotated = await owner.agent
       .post(`${API}/projects/${project.id}/ingestion-keys/${created.body.data.key.id}/rotate`)
@@ -105,7 +166,10 @@ describe('ingestion keys', () => {
     const key2 = rotated.body.data.apiKey as string;
     await post('/heartbeat', hb, key1).expect(401);
     await post('/heartbeat', hb, key2).expect(200);
-    await owner.agent.post(`${API}/projects/${project.id}/ingestion-keys/${rotated.body.data.key.id}/revoke`).set('X-CSRF-Token', owner.csrf).expect(200);
+    await owner.agent
+      .post(`${API}/projects/${project.id}/ingestion-keys/${rotated.body.data.key.id}/revoke`)
+      .set('X-CSRF-Token', owner.csrf)
+      .expect(200);
     await post('/heartbeat', hb, key2).expect(401);
     await MonitoredService.deleteMany({ name: 'rot-svc' });
   });
@@ -113,7 +177,14 @@ describe('ingestion keys', () => {
 
 describe('telemetry ingestion', () => {
   it('rejects missing, malformed and unknown keys and project mismatches', async () => {
-    const hb = { schemaVersion: 1, sentAt: iso(), sdk, service: identity('x'), activeRequests: 0, uptimeSec: 1 };
+    const hb = {
+      schemaVersion: 1,
+      sentAt: iso(),
+      sdk,
+      service: identity('x'),
+      activeRequests: 0,
+      uptimeSec: 1,
+    };
     await request(ctx.app).post(`${API}/telemetry/heartbeat`).send(hb).expect(401);
     await post('/heartbeat', hb, 'snt_nope').expect(401);
     await post('/heartbeat', hb, `snt_aaaaaaaaaaaa_${'a'.repeat(32)}`).expect(401);
@@ -141,9 +212,18 @@ describe('telemetry ingestion', () => {
   it('validates payloads and timestamps', async () => {
     const bad = await post('/batch', { schemaVersion: 1, batchId: 'x' }).expect(400);
     expect(bad.body.error.code).toBe('VALIDATION_ERROR');
-    const old = await post('/batch', { ...batch(identity('svc-a'), []), sentAt: iso(now - 3 * 3600_000) }).expect(422);
+    const old = await post('/batch', {
+      ...batch(identity('svc-a'), []),
+      sentAt: iso(now - 3 * 3600_000),
+    }).expect(422);
     expect(old.body.error.code).toBe('TIMESTAMP_OUT_OF_RANGE');
-    const mixed = await post('/batch', batch(identity('svc-a'), [{ ...httpEvent('/x', 1, 0), ts: iso(now - 2 * 3600_000) }, httpEvent('/x', 1, 0)])).expect(202);
+    const mixed = await post(
+      '/batch',
+      batch(identity('svc-a'), [
+        { ...httpEvent('/x', 1, 0), ts: iso(now - 2 * 3600_000) },
+        httpEvent('/x', 1, 0),
+      ]),
+    ).expect(202);
     expect(mixed.body.data).toMatchObject({ accepted: 1, rejected: 1, duplicate: false });
   });
 
@@ -201,11 +281,25 @@ describe('real SDK -> Sentinel', () => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
       client.start();
-      for (let i = 0; i < 5; i++) await fetch(`${base}/api/products/65f1a2b3c4d5e6f708192a3${i}`, { headers: { 'x-correlation-id': 'journey-123' } });
+      for (let i = 0; i < 5; i++)
+        await fetch(`${base}/api/products/65f1a2b3c4d5e6f708192a3${i}`, {
+          headers: { 'x-correlation-id': 'journey-123' },
+        });
       await fetch(`${base}/api/fail`);
-      client.recordQueueSnapshot({ name: 'emails', waiting: 3, active: 1, delayed: 0, failed: 0, completed: 10, oldestWaitingAgeMs: 1200 });
+      client.recordQueueSnapshot({
+        name: 'emails',
+        waiting: 3,
+        active: 1,
+        delayed: 0,
+        failed: 0,
+        completed: 10,
+        oldestWaitingAgeMs: 1200,
+      });
       runWithContext({ correlationId: 'journey-123', requestId: 'job-req' }, () =>
-        client.recordJob('emails', 40, 'completed', 1, { correlationId: 'journey-123', parentRequestId: 'r1' }),
+        client.recordJob('emails', 40, 'completed', 1, {
+          correlationId: 'journey-123',
+          parentRequestId: 'r1',
+        }),
       );
       await client.heartbeat();
       await client.flush();
@@ -227,20 +321,35 @@ describe('real SDK -> Sentinel', () => {
     expect(routes['/api/fail'].status5xx).toBe(1);
 
     const overview = await live('overview', { range: '5m', service: 'product-service' }).expect(200);
-    expect(overview.body.data).toMatchObject({ source: 'LIVE', traffic: { requests: 6, errors5xx: 1 }, db: { operations: 5 }, cache: { misses: 5, hitRatioPct: 0 } });
+    expect(overview.body.data).toMatchObject({
+      source: 'LIVE',
+      traffic: { requests: 6, errors5xx: 1 },
+      db: { operations: 5 },
+      cache: { misses: 5, hitRatioPct: 0 },
+    });
     expect(overview.body.data.series.rps.length).toBeGreaterThan(5);
 
     const db = await live('database', { range: '5m', service: 'product-service' }).expect(200);
-    expect(db.body.data.operations[0]).toMatchObject({ collection: 'products', operation: 'findOne', count: 5 });
+    expect(db.body.data.operations[0]).toMatchObject({
+      collection: 'products',
+      operation: 'findOne',
+      count: 5,
+    });
 
     const queues = await live('queues', { range: '5m' }).expect(200);
-    expect(queues.body.data.queues.find((q: { name: string }) => q.name === 'emails')).toMatchObject({ waiting: 3, jobs: { completed: 1 } });
+    expect(queues.body.data.queues.find((q: { name: string }) => q.name === 'emails')).toMatchObject({
+      waiting: 3,
+      jobs: { completed: 1 },
+    });
 
     const errors = await live('errors', { range: '5m', service: 'product-service' }).expect(200);
     expect(errors.body.data.total).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(errors.body.data)).not.toContain('someone@example.com');
 
-    const journey = await owner.agent.get(`${API}/monitoring/requests/journey-123`).query({ projectId: project.id }).expect(200);
+    const journey = await owner.agent
+      .get(`${API}/monitoring/requests/journey-123`)
+      .query({ projectId: project.id })
+      .expect(200);
     expect(journey.body.data.spans.length).toBe(6); // 5 http + 1 job
     expect(journey.body.data.spans.some((s: { kind: string }) => s.kind === 'job')).toBe(true);
 
@@ -254,14 +363,27 @@ describe('isolation', () => {
     const stranger = await registerUser(ctx.app);
     await live('overview', {}, stranger).expect(404);
     await live('services', {}, stranger).expect(404);
-    await stranger.agent.get(`${API}/monitoring/requests/journey-123`).query({ projectId: project.id }).expect(404);
+    await stranger.agent
+      .get(`${API}/monitoring/requests/journey-123`)
+      .query({ projectId: project.id })
+      .expect(404);
     await stranger.agent.get(`${API}/projects/${project.id}/ingestion-keys`).expect(404);
   });
 
-  it("a key writes only to its own project", async () => {
+  it('a key writes only to its own project', async () => {
     const other = await createProject(owner, 'Other');
-    await post('/heartbeat', { schemaVersion: 1, sentAt: iso(), sdk, service: identity('iso-svc'), activeRequests: 0, uptimeSec: 1 }).expect(200);
-    const res = await owner.agent.get(`${API}/monitoring/services`).query({ projectId: other.id }).expect(200);
+    await post('/heartbeat', {
+      schemaVersion: 1,
+      sentAt: iso(),
+      sdk,
+      service: identity('iso-svc'),
+      activeRequests: 0,
+      uptimeSec: 1,
+    }).expect(200);
+    const res = await owner.agent
+      .get(`${API}/monitoring/services`)
+      .query({ projectId: other.id })
+      .expect(200);
     expect(res.body.data).toHaveLength(0);
   });
 });
@@ -269,14 +391,25 @@ describe('isolation', () => {
 describe('status and rule-based incidents', () => {
   it('detects a stopped heartbeat, then recovers and resolves the incident', async () => {
     const svc = identity('cart-service');
-    const hb = () => post('/heartbeat', { schemaVersion: 1, sentAt: iso(), sdk, service: svc, activeRequests: 0, uptimeSec: 5 }).expect(200);
+    const hb = () =>
+      post('/heartbeat', {
+        schemaVersion: 1,
+        sentAt: iso(),
+        sdk,
+        service: svc,
+        activeRequests: 0,
+        uptimeSec: 5,
+      }).expect(200);
     await hb();
     await ctx.services.live.evaluate();
     let s = await MonitoredService.findOne({ name: 'cart-service' }).lean();
     expect(s!.status).toBe('HEALTHY');
 
     const events: unknown[] = [];
-    const socket = ioClient(ctx.baseUrl, { extraHeaders: { cookie: owner.cookie }, transports: ['websocket'] });
+    const socket = ioClient(ctx.baseUrl, {
+      extraHeaders: { cookie: owner.cookie },
+      transports: ['websocket'],
+    });
     await new Promise<void>((resolve, reject) => {
       socket.on('connect_error', reject);
       socket.emit('project:subscribe', { projectId: project.id }, () => resolve());
@@ -287,7 +420,11 @@ describe('status and rule-based incidents', () => {
     await ctx.services.live.evaluate();
     s = await MonitoredService.findOne({ name: 'cart-service' }).lean();
     expect(s!.status).toBe('OFFLINE');
-    const opened = await LiveIncident.findOne({ service: 'cart-service', rule: 'heartbeat_stopped', status: 'open' }).lean();
+    const opened = await LiveIncident.findOne({
+      service: 'cart-service',
+      rule: 'heartbeat_stopped',
+      status: 'open',
+    }).lean();
     expect(opened).toMatchObject({ source: 'LIVE', detectionMethod: 'RULE_BASED', severity: 'critical' });
     const api = await live('incidents', { status: 'open' }).expect(200);
     expect(api.body.data.some((i: { rule: string }) => i.rule === 'heartbeat_stopped')).toBe(true);
@@ -306,8 +443,10 @@ describe('status and rule-based incidents', () => {
 
   it('error-rate incidents need sustained breaches, never duplicate, auto-resolve with hysteresis, then cool down', async () => {
     const svc = identity('order-service');
-    const send = (count: number, s5: number) => post('/batch', batch(svc, [httpEvent('/api/orders', count, s5)])).expect(202);
-    const open = () => LiveIncident.countDocuments({ service: 'order-service', rule: 'error_rate', status: 'open' });
+    const send = (count: number, s5: number) =>
+      post('/batch', batch(svc, [httpEvent('/api/orders', count, s5)])).expect(202);
+    const open = () =>
+      LiveIncident.countDocuments({ service: 'order-service', rule: 'error_rate', status: 'open' });
 
     // Below the minimum sample count: no incident however bad the ratio.
     await send(5, 5);
@@ -336,8 +475,14 @@ describe('status and rule-based incidents', () => {
     // Window slides past the bad traffic; healthy traffic resolves after N healthy evaluations.
     advance(thresholds.windowMs + 1000);
     await send(100, 0);
-    for (let i = 0; i < thresholds.rules.healthyToResolve; i++) {
+    for (let i = 0; i < 5; i++) {
       advance(1000);
+      await ctx.services.live.evaluate();
+    }
+    expect(await open()).toBe(1);
+    for (let i = 1; i < thresholds.rules.healthyToResolve; i++) {
+      advance(1000);
+      await send(100, 0);
       await ctx.services.live.evaluate();
     }
     expect(await open()).toBe(0);
@@ -354,4 +499,92 @@ describe('status and rule-based incidents', () => {
     }
     expect(await open()).toBe(0);
   });
+});
+
+it('persists low-volume DB progress, ignores idle and replayed probes and survives monitor restart', async () => {
+  const svc = identity('sparse-auth');
+  const db = (ms: number, n: number) => ({
+    type: 'db',
+    id: randomUUID(),
+    ts: iso(),
+    windowSec: 10,
+    system: 'mongodb',
+    connection: { state: 'connected' },
+    operations: [
+      {
+        collection: 'users',
+        operation: 'findOne',
+        count: n,
+        sumMs: ms * n,
+        minMs: ms,
+        maxMs: ms,
+        p50: ms,
+        p95: ms,
+        p99: ms,
+        hist: hist(ms, n),
+        errors: 0,
+        slow: ms > 500 ? n : 0,
+      },
+    ],
+  });
+  const state = () => LiveIncident.findOne({ service: svc.name, rule: 'slow_db' }).lean();
+  await post('/batch', batch(svc, [db(5018, 40)])).expect(202);
+  for (let i = 0; i < thresholds.rules.breachesToOpen; i++) {
+    advance(1000);
+    await ctx.services.live.evaluate();
+  }
+  expect((await state())?.status).toBe('open');
+  advance(thresholds.windowMs + 10000);
+  const heartbeat = (at?: string) =>
+    post('/heartbeat', {
+      service: svc,
+      schemaVersion: 1,
+      sentAt: iso(),
+      sdk: { ...sdk, counters: { ...sdk.counters, probe: at ? { at, ok: true, ms: 14 } : undefined } },
+      activeRequests: 0,
+      uptimeSec: 40,
+    }).expect(200);
+  await heartbeat();
+  await ctx.services.live.evaluate();
+  expect((await state())?.recovery?.healthy).toBe(0);
+  await post('/batch', batch(svc, [db(14, 1)])).expect(202);
+  await ctx.services.live.evaluate();
+  expect((await state())?.recovery?.healthy).toBe(1);
+  advance(15000);
+  const at = iso();
+  await heartbeat(at);
+  await ctx.services.live.evaluate();
+  const restarted = new LiveMonitor({ logger, clock, thresholds, realtime: ctx.services.realtime });
+  for (let i = 0; i < 5; i++) {
+    advance(1000);
+    await heartbeat(at);
+    await restarted.evaluate();
+  }
+  expect((await state())?.recovery?.healthy).toBe(2);
+  expect((await state())?.status).toBe('open');
+  for (let i = 0; i < 2; i++) {
+    advance(15000);
+    await heartbeat(iso());
+    await restarted.evaluate();
+  }
+  expect(await state()).toMatchObject({ status: 'resolved', peakValue: 5018, lastValue: 14 });
+});
+it('counts active instances separately and retains prior session loss after repeated restarts', async () => {
+  for (let i = 0; i < 3; i++) {
+    advance(thresholds.offlineAfterMs + 1000);
+    const service = identity('restarting-worker');
+    const body = {
+      schemaVersion: 1,
+      sentAt: iso(),
+      service,
+      sdk: { ...sdk, counters: { ...sdk.counters, droppedEvents: i === 0 ? 3653 : 0, capacity: 5000 } },
+    };
+    await post('/register', body).expect(201);
+    await post('/register', body).expect(201);
+  }
+  const data = (await live('services', { range: '5m', environment: 'test' }).expect(200)).body.data;
+  const service = data.find((s: { name: string }) => s.name === 'restarting-worker');
+  expect(service.instances).toHaveLength(3);
+  expect(service.instances.filter((i: { online: boolean }) => i.online)).toHaveLength(1);
+  expect(service.sdk).toMatchObject({ historicalDrops: 3653, droppedEvents: 0, capacity: 5000 });
 });

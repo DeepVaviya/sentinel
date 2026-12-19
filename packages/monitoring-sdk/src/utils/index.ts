@@ -1,14 +1,26 @@
 import { randomUUID } from 'node:crypto';
 
 export const newId = () => randomUUID();
-export const nowIso = () => new Date().toISOString();
+// Many spans finish in the same millisecond. Reuse only identical timestamps.
+let lastMs = NaN,
+  lastIso = '';
+export function nowIso(ms = Date.now()) {
+  if (lastMs !== ms) {
+    lastIso = new Date(ms).toISOString();
+    lastMs = ms;
+  }
+  return lastIso;
+}
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]'],
   [/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '[credentials]'],
   [/\bsnt_[A-Za-z0-9_-]+/g, '[api-key]'],
   [/\b(?:eyJ[A-Za-z0-9_-]+\.){2}[A-Za-z0-9_-]+/g, '[jwt]'],
-  [/(password|passwd|secret|token|api[_-]?key|authorization|cookie)(["'\s:=]+)[^\s"',;]+/gi, '$1$2[redacted]'],
+  [
+    /(password|passwd|secret|token|api[_-]?key|authorization|cookie)(["'\s:=]+)[^\s"',;]+/gi,
+    '$1$2[redacted]',
+  ],
   [/\b\d{12,19}\b/g, '[number]'],
   [/\?[^\s]*/g, '?[query]'],
   [/mongodb(\+srv)?:\/\/[^\s]+/gi, 'mongodb://[redacted]'],

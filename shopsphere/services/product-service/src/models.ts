@@ -3,11 +3,23 @@ import { Schema, type Connection } from 'mongoose';
 type Instrument = <S extends Schema>(schema: S) => S;
 
 const imageSchema = new Schema(
-  { url: { type: String, required: true }, alt: { type: String, default: '' }, credit: String, creditUrl: String },
+  {
+    url: { type: String, required: true },
+    alt: { type: String, default: '' },
+    credit: String,
+    creditUrl: String,
+  },
   { _id: false },
 );
 
-export const RESERVATION_STATUSES = ['pending', 'held', 'committed', 'released', 'restocked', 'failed'] as const;
+export const RESERVATION_STATUSES = [
+  'pending',
+  'held',
+  'committed',
+  'released',
+  'restocked',
+  'failed',
+] as const;
 export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
 
 export function createProductModels(conn: Connection, instrument: Instrument = (s) => s) {
@@ -17,6 +29,8 @@ export function createProductModels(conn: Connection, instrument: Instrument = (
       name: { type: String, required: true },
       description: { type: String, default: '' },
       image: { type: imageSchema, default: null },
+      archived: { type: Boolean, default: false },
+      nameKey: { type: String, unique: true, sparse: true },
       sortOrder: { type: Number, default: 0 },
     },
     { timestamps: true },
@@ -35,6 +49,18 @@ export function createProductModels(conn: Connection, instrument: Instrument = (
       images: { type: [imageSchema], default: [] },
       tags: { type: [String], default: [] },
       attributes: { type: Map, of: String, default: {} },
+      verifiedRating: Number,
+      verifiedCount: Number,
+      reviews: {
+        type: [
+          new Schema(
+            { reviewId: String, owner: String, stars: Number, text: String, at: Date },
+            { _id: false },
+          ),
+        ],
+        default: undefined,
+        select: false,
+      },
       rating: { type: Number, default: 0, min: 0, max: 5 },
       ratingCount: { type: Number, default: 0, min: 0 },
       /** Units available to sell. Units held for in-flight checkouts are moved to `reserved`. */
@@ -64,7 +90,10 @@ export function createProductModels(conn: Connection, instrument: Instrument = (
       items: {
         type: [
           new Schema(
-            { productId: { type: Schema.Types.ObjectId, required: true }, quantity: { type: Number, required: true, min: 1 } },
+            {
+              productId: { type: Schema.Types.ObjectId, required: true },
+              quantity: { type: Number, required: true, min: 1 },
+            },
             { _id: false },
           ),
         ],

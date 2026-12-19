@@ -66,11 +66,11 @@ Prices always come from the product service. Any `price` or `total` sent by a cl
 | PATCH  | `/api/addresses/:id`            | user   | Partial address                                                                                                                                                                                                                                                                                                 |
 | POST   | `/api/addresses/:id/default`    | user   | Makes it the only default                                                                                                                                                                                                                                                                                       |
 | DELETE | `/api/addresses/:id`            | user   | 204. Promotes another address if the default is removed                                                                                                                                                                                                                                                         |
-| POST   | `/api/orders/checkout`          | user   | Header **`Idempotency-Key`** (16–80 chars, required). Body `{ addressId, paymentMethod: upi\|card\|cod, simulatedOutcome: success\|decline\|timeout }` → 201 `{ order, replayed: false }`, or 200 `{ order, replayed: true }` for a repeated key. 409 `CART_INVALID` (details list the lines), 400 `CART_EMPTY` |
+| POST   | `/api/orders/checkout`          | user   | Header **`Idempotency-Key`** (16–80 chars, required). Body `{ addressId, quote, paymentMethod: upi\|card\|cod, simulatedOutcome: success\|decline\|timeout }` → 201 `{ order, replayed: false }`, or 200 `{ order, replayed: true }` for a repeated key. 409 `CART_INVALID` (details list the lines), 400 `CART_EMPTY` |
 | GET    | `/api/orders`                   | user   | `status?, page, limit≤50`, own orders only                                                                                                                                                                                                                                                                      |
 | GET    | `/api/orders/:id`               | user   | 404 for other users' orders                                                                                                                                                                                                                                                                                     |
 | POST   | `/api/orders/:id/cancel`        | user   | From `CONFIRMED` or `PAYMENT_FAILED`. Restocks and refunds (simulated). 409 `NOT_CANCELLABLE`                                                                                                                                                                                                                   |
-| POST   | `/api/orders/:id/retry-payment` | user   | `{ paymentMethod, simulatedOutcome }`, from `PAYMENT_FAILED` only. 409 `NOT_RETRYABLE`                                                                                                                                                                                                                          |
+| POST   | `/api/orders/:id/retry-payment` | user   | `{ quote, paymentMethod, simulatedOutcome }`, from `PAYMENT_FAILED` only. 409 `NOT_RETRYABLE`                                                                                                                                                                                                                          |
 
 ## Payments (payment service, simulated)
 
@@ -127,3 +127,15 @@ These require `X-Internal-Token` and are called only by other ShopSphere service
 ## Probes (every process, no auth)
 
 `GET /health` (liveness), `GET /ready` (dependencies; 503 when not ready) and `GET /metrics` (JSON snapshot of measured counters, latency quantiles, DB, cache, dependency, job and queue metrics). See [architecture.md](architecture.md#observability).
+
+## Stabilization contract
+
+Shopping, addresses, personal orders, payments, notifications and reviews require a customer. Account/session routes remain shared. Every admin path requires an administrator.
+
+- Echo `GET /api/cart`'s `quote` to checkout. Retry uses `priceSnapshot(order.items, order.totals)`. Missing or stale comparison returns 409 `PRICE_CHANGED`. Refresh the cart or display the returned retry totals and quote, then require explicit confirmation. A successful replay keeps its original order.
+- Admin `GET/POST /api/admin/categories`, `PATCH /api/admin/categories/:slug`. Fields are name, slug, description, image (URL and alt text) and archived. Send archived true or false to archive or restore. In-use slug changes return 409.
+- Public `GET /api/products/:id/reviews` returns anonymous reviews, rating, count and distribution from 5 down to 1. Customer `GET /api/reviews/:id` reports eligibility and the customer's own review. POST and PATCH on that path take integer stars 1–5 and text of 1–2000 characters. DELETE removes the customer's own review. Admin `DELETE /api/admin/reviews/:id/:reviewId` moderates a review.
+
+## Trace headers
+
+The optional bridge accepts valid W3C traceparent version 00. Existing X-Correlation-Id and X-Request-Id remain separate. Internal clients propagate child span context. No public checkout fields change. See [the authenticated Sentinel observability API](../../docs/observability/ARCHITECTURE.md).

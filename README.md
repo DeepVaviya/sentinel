@@ -49,6 +49,8 @@ Sentinel AI does four things:
 
 ## ShopSphere (Phase 2)
 
+The [stabilization report](docs/stabilization.md) covers checkout revalidation, role separation, verified reviews, categories, low-traffic recovery and SDK benchmarks. Existing installations need no reseed or environment edits. Restart the updated services and frontend together. Checkout now requires the quote returned by the cart. The 5% SDK performance goal remains open.
+
 [ShopSphere](shopsphere/README.md) is the application Sentinel will monitor: a realistic storefront and admin dashboard. It runs on its own ports, databases and Docker containers, and shares nothing with Sentinel at runtime.
 
 | Process                                 | Port         | Role                                                                                    |
@@ -361,12 +363,12 @@ npm run build
 | Suite                           | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ml/tests` (8)                  | Reference classifications, probability sums, version stability, model validation, scenario-free prediction                                                                                                                                                                                                                                                                                                                                                                                            |
-| `backend/src/tests` (66)        | Registration, login, logout, session expiry and replay, CSRF, protected endpoints, validation, project CRUD, organization isolation, role permissions, ML inference and unavailable model, the full simulation lifecycle, duplicate incident prevention (app + DB index), concurrent tab starts, recovery verification, filters/pagination, dashboard aggregation, WebSocket auth, origin check, tenant isolation, reconnect resync, exactly-once delivery, logout revocation, security headers, CORS |
-| `backend/src/tests/live*.test.ts` (23 of the backend total) | Ingestion keys (hash-only, masked, revoke/rotate, roles), register/heartbeat/batch, gzip, dedup, validation, timestamp window, project isolation, real SDK → API, status and rule-based incidents (sustain, hysteresis, cooldown, no duplicates), live sockets |
-| `packages/monitoring-sdk/tests` (34) | Config validation, histograms, aggregators, batching, retry/backoff, bounded buffer, unauthorized stop, shutdown flush, privacy filters, middleware, Mongoose/Redis/BullMQ adapters |
+| `backend/src/tests` (70)        | Registration, login, logout, session expiry and replay, CSRF, protected endpoints, validation, project CRUD, organization isolation, role permissions, ML inference and unavailable model, the full simulation lifecycle, duplicate incident prevention (app + DB index), concurrent tab starts, recovery verification, filters/pagination, dashboard aggregation, WebSocket auth, origin check, tenant isolation, reconnect resync, exactly-once delivery, logout revocation, security headers, CORS |
+| `backend/src/tests/live*.test.ts` (27 of the backend total) | Ingestion keys (hash-only, masked, revoke/rotate, roles), register/heartbeat/batch, gzip, dedup, validation, timestamp window, project isolation, real SDK → API, status and rule-based incidents (sustain, hysteresis, cooldown, no duplicates), live sockets |
+| `packages/monitoring-sdk/tests` (35) | Config validation, histograms, aggregators, batching, retry/backoff, bounded buffer, unauthorized stop, shutdown flush, privacy filters, middleware, Mongoose/Redis/BullMQ adapters |
 | `frontend/src/**/*.test.ts` (6) | Bounded chart buffers, formatting, role matrix                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (76 tests: 68 integration, 8 frontend unit); see [shopsphere/README.md](shopsphere/README.md#testing). UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
+Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (77 service and shared tests, 9 frontend tests); see [shopsphere/README.md](shopsphere/README.md#testing). UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
 
 ## Security model
 
@@ -381,10 +383,10 @@ Each API test file uses its own randomly named database and drops it afterwards.
 
 - Simulation mode is **simulated** by design. Live mode uses real ShopSphere telemetry, but:
   - detection is rule-based only;
-  - there is no OpenTelemetry yet (Phase 4);
+  - OpenTelemetry is opt-in with the dedicated Phase 4 stack. See [manual setup](docs/observability/MANUAL_TESTING.md).
   - percentiles come from histogram buckets (up to 25% high);
   - rule state is held in memory in a single API process.
-- SDK overhead under CPU saturation is above the 5% target ([benchmark](docs/sdk-benchmark.md)).
+- SDK overhead at fixed load and saturation is above the 5% target ([benchmark](docs/sdk-benchmark.md)).
 - Error rate is derived from simulated latency (timeouts above ~250 ms). The model doesn't use it.
 - The classifier is trained and evaluated on synthetic data from the same generator. It has no "unknown" class and handles single faults only.
 - Organization invitations and member management are not implemented (memberships exist in the data model, and the seed adds a viewer to demonstrate roles).
@@ -394,7 +396,11 @@ Each API test file uses its own randomly named database and drops it afterwards.
 
 ## Roadmap
 
-Phases 1 and 2 are complete. Phase 3 (the SDK and live monitoring) is implemented. Next comes **Phase 4: OpenTelemetry**, adding traces, log explorer and distributed traces on top of the Phase 3 correlation ids. The full plan is in [ROADMAP.md](ROADMAP.md).
+## Phase 4 local observability
+
+[Windows walkthrough](docs/observability/MANUAL_TESTING.md) · [Configuration](docs/observability/SETUP.md) · [Architecture and API](docs/observability/ARCHITECTURE.md) · [Metrics](docs/observability/METRICS.md) · [Tracing](docs/observability/TRACING.md)
+
+Use the Live monitoring sidebar for Trace Explorer, Dependency Map, Log Explorer, Performance Analysis, Reliability and Observability Health. The implementation targets one existing ShopSphere project. Runtime validation remains open. See [ROADMAP.md](ROADMAP.md).
 
 ---
 

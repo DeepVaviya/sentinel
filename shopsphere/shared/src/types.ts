@@ -54,7 +54,9 @@ export interface ProductSummary {
   image: ProductImage | null;
   images: ProductImage[];
   rating: number;
+  ratingSource?: 'verified';
   ratingCount: number;
+  demoRating?: { rating: number; count: number };
   stock: number;
   featured: boolean;
   active: boolean;
@@ -80,6 +82,7 @@ export interface ProductListResponse extends Paginated<ProductSummary> {
 }
 
 export interface Category {
+  archived?: boolean;
   slug: string;
   name: string;
   description: string;
@@ -98,6 +101,7 @@ export interface CartLine {
 }
 
 export interface CartView {
+  quote: string;
   items: CartLine[];
   totals: Totals;
   hasIssues: boolean;
@@ -136,6 +140,7 @@ export interface StatusEvent {
 }
 
 export interface Order {
+  cartCleanupPending?: boolean;
   id: string;
   orderNumber: string;
   userId: string;

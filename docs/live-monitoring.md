@@ -124,10 +124,10 @@ Evaluated every `LIVE_EVAL_INTERVAL_MS`, over the last `LIVE_WINDOW_MS`:
 
 | Status | When |
 |---|---|
-| UNKNOWN | registered but no heartbeat yet |
+| UNKNOWN | no heartbeat, stale probe, or insufficient evidence after sparse failures |
 | OFFLINE | no heartbeat or telemetry for `LIVE_OFFLINE_AFTER_MS` (the grace period, 45 s by default) |
-| DEGRADED | 5xx ≥ `LIVE_DEGRADED_ERROR_RATE_PCT` with at least `LIVE_MIN_REQUESTS` requests, or p95 ≥ `LIVE_DEGRADED_P95_MS`, or CPU ≥ `LIVE_DEGRADED_CPU_PCT` |
-| HEALTHY | otherwise |
+| DEGRADED | confirmed dependency failure, a low-volume error cluster, elevated DB p95, 5xx ≥ `LIVE_DEGRADED_ERROR_RATE_PCT` with at least `LIVE_MIN_REQUESTS` requests, or p95 ≥ `LIVE_DEGRADED_P95_MS`, or CPU ≥ `LIVE_DEGRADED_CPU_PCT` |
+| HEALTHY | recent heartbeat with no detected degradation or ambiguous failure evidence |
 
 ## LIVE incidents: rule-based detection
 
@@ -148,11 +148,11 @@ Every live incident is labelled **Source: LIVE · Detection method: RULE-BASED**
 How incidents open and close:
 
 - **Sustained:** an incident opens after `LIVE_BREACHES_TO_OPEN` (3) consecutive breaching evaluations, about 45 s.
-- **Hysteresis:** it resolves automatically after `LIVE_HEALTHY_TO_RESOLVE` (4) consecutive evaluations below 80% of the threshold. Values between 80% and 100% hold the current state.
+- **Hysteresis:** it resolves automatically after `LIVE_HEALTHY_TO_RESOLVE` (4) healthy evaluations below 80% of threshold with fresh evidence. A repeated or missing sample cannot advance recovery. The database rule also rejects window errors and elevated latency.
 - **No duplicates:** a partial unique index allows one open incident per project, service, rule and subject.
 - **Cooldown:** after an incident resolves, the same rule doesn't reopen for that service for `LIVE_COOLDOWN_MS` (5 min).
 - **Evidence:** each incident stores the measured value, threshold, sample count, window and a timeline of breach and resolve evaluations.
-- **Restarts:** breach counters live in memory, so after an API restart, counting starts again.
+- **Restarts:** opening streaks restart in memory. Open incident recovery progress and the last counted sample are persisted. Cooldown is restored from recently resolved incidents.
 
 ## Privacy
 
@@ -182,4 +182,12 @@ How incidents open and close:
 - Percentiles are bucket upper bounds, so they can read up to 25% high.
 - Mongoose and ioredis are the only DB and cache clients with adapters. BullMQ is the only queue.
 - Journey spans are sampled per process (`SENTINEL_SPAN_SAMPLE_RATE`). With a rate below 1, a journey can have gaps.
-- No OpenTelemetry yet (Phase 4). No automatic recovery for live incidents.
+- [Phase 4 API and signal ownership](observability/ARCHITECTURE.md) adds optional correlated evidence to live incidents. Live recovery stays manual.
+
+## Reading current health
+
+The historical chart range is independent from the evaluation window (default 60 s, checked every 15 s, offline after 45 s). DB and Redis connection events are flushed when idle. ShopSphere services issue a MongoDB ping every 10 s when monitoring is enabled, with a 1 s driver timeout. These measurements never inflate business operation counts. The gateway samples the order service's shared MongoDB and Redis readiness every 15 s. A dependency failure degrades current health without opening extra incidents. At low volume, at least three 5xx failures and a failure rate of at least 50% (or the configured degradation rate, if higher) degrade the service. Smaller ambiguous failures show UNKNOWN. Normal incident opening thresholds are unchanged.
+
+For an open slow DB incident, an error-free window with fresh fast operation evidence or a successful fresh ping can advance recovery once. Bad DB evidence takes precedence. Insufficient evidence pauses progress. Each rule retains its opening evidence and recent samples. Live incident resolution only updates monitoring state.
+
+The instance count uses the heartbeat grace period. A stopped process can overlap its replacement until it ages out. The registry retains up to 20 entries and prunes entries older than an hour on registration. Old processes are history, never an expected replica count. SDK details show the latest reporting session, prior retained instances, recent drops, queue capacity, retry state and last successful batch. While Sentinel is unreachable the last report is necessarily stale. SDK counters are optional additions to schema v1.

@@ -3,6 +3,11 @@
  * batches never competes with the load generator or the target. Behaviour (BENCH_COLLECTOR_MODE):
  * ok | 503 | slow (replies after 3 s). Talks to the parent over IPC: 'stats' → stats, 'stop' → exit.
  */
+import { parentPort } from 'node:worker_threads';
+if (parentPort) {
+  process.send = (m) => parentPort.postMessage(m);
+  parentPort.on('message', (m) => process.emit('message', m));
+}
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
 
@@ -18,7 +23,9 @@ const server = http.createServer((req, res) => {
     if (behaviour === '503') return void res.writeHead(503).end('{"error":{"message":"unavailable"}}');
     const reply = () => {
       try {
-        const body = JSON.parse((req.headers['content-encoding'] === 'gzip' ? gunzipSync(raw) : raw).toString());
+        const body = JSON.parse(
+          (req.headers['content-encoding'] === 'gzip' ? gunzipSync(raw) : raw).toString(),
+        );
         if (req.url.endsWith('/batch')) {
           stats.batches++;
           stats.events += body.events.length;

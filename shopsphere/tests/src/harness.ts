@@ -11,7 +11,15 @@ import { createOrderService } from '@shopsphere/order-service';
 import { createPaymentService } from '@shopsphere/payment-service';
 import { createProductService } from '@shopsphere/product-service';
 import { createWorkersService } from '@shopsphere/workers';
-import { createLogger, databaseName, listen, parseShopConfig, type Logger, type RunningServer, type ShopConfig } from '@shopsphere/shared/server';
+import {
+  createLogger,
+  databaseName,
+  listen,
+  parseShopConfig,
+  type Logger,
+  type RunningServer,
+  type ShopConfig,
+} from '@shopsphere/shared/server';
 
 const MONGO = process.env.SHOP_TEST_MONGO_URI ?? 'mongodb://127.0.0.1:27019';
 const REDIS = process.env.SHOP_TEST_REDIS_URL ?? 'redis://127.0.0.1:6380';
@@ -34,14 +42,27 @@ export interface StartOptions {
   loggers?: Partial<Record<ServiceName | 'gateway', Logger>>;
   /** Start the BullMQ workers (default true). */
   workers?: boolean;
+  redisOptional?: boolean;
 }
 
 /** Boots the whole ShopSphere backend in this process on free ports with throwaway databases. */
 export async function startStack(opts: StartOptions = {}) {
+  if (process.env.SHOP_TEST_WITHOUT_REDIS === '1' && opts.workers === false)
+    opts = { ...opts, redisOptional: true };
   const id = randomBytes(4).toString('hex');
   const prefix = `sstest_${id}`;
-  const names: (ServiceName | 'gateway')[] = ['gateway', 'auth', 'product', 'cart', 'order', 'payment', 'workers'];
-  const ports = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await freePort()] as const))) as Record<ServiceName | 'gateway', number>;
+  const names: (ServiceName | 'gateway')[] = [
+    'gateway',
+    'auth',
+    'product',
+    'cart',
+    'order',
+    'payment',
+    'workers',
+  ];
+  const ports = Object.fromEntries(
+    await Promise.all(names.map(async (n) => [n, await freePort()] as const)),
+  ) as Record<ServiceName | 'gateway', number>;
 
   const config: ShopConfig = parseShopConfig({
     NODE_ENV: 'test',
@@ -84,12 +105,17 @@ export async function startStack(opts: StartOptions = {}) {
 
   const startWorkers = opts.workers ?? true;
   await Promise.all(
-    Object.entries(services).map(([name, s]) => (name === 'workers' && startWorkers ? services.workers.start() : s.mongo.connect())),
+    Object.entries(services).map(([name, s]) =>
+      name === 'workers' && startWorkers ? services.workers.start() : s.mongo.connect(),
+    ),
   );
-  await Promise.all([...Object.values(services).map((s) => s.redis.ping()), ...[]]);
+  if (!opts.redisOptional) await Promise.all(Object.values(services).map((s) => s.redis.ping()));
 
   const servers: Partial<Record<ServiceName | 'gateway', RunningServer>> = {};
-  for (const [name, s] of Object.entries(services) as [ServiceName, { app: Parameters<typeof listen>[0] }][]) {
+  for (const [name, s] of Object.entries(services) as [
+    ServiceName,
+    { app: Parameters<typeof listen>[0] },
+  ][]) {
     servers[name] = await listen(s.app, ports[name]);
   }
   servers.gateway = await listen(gateway.app, ports.gateway);
@@ -104,6 +130,7 @@ export async function startStack(opts: StartOptions = {}) {
   }
 
   async function close() {
+    const redisAvailable = services.order.redis.status === 'ready';
     for (const s of Object.values(servers)) await s?.close();
     if (startWorkers) await services.workers.stop();
     for (const [name, s] of Object.entries(services)) if (name !== 'workers' || !startWorkers) await s.stop();
@@ -111,9 +138,13 @@ export async function startStack(opts: StartOptions = {}) {
     // Drop the throwaway databases and Redis keys.
     const conn = await mongoose.createConnection(MONGO, { serverSelectionTimeoutMS: 3000 }).asPromise();
     for (const db of ['auth', 'products', 'carts', 'orders', 'payments', 'notifications']) {
-      await conn.useDb(databaseName(config, db)).dropDatabase().catch(() => undefined);
+      await conn
+        .useDb(databaseName(config, db))
+        .dropDatabase()
+        .catch(() => undefined);
     }
     await conn.close();
+    if (opts.redisOptional && !redisAvailable) return;
     const redis = new Redis(REDIS);
     let cursor = '0';
     do {
@@ -189,8 +220,18 @@ export class Shopper {
     return r.body.id as string;
   }
 
-  checkout(addressId: string, paymentMethod = 'upi', simulatedOutcome = 'success', key = randomBytes(12).toString('hex')) {
-    return this.post('/api/orders/checkout', { addressId, paymentMethod, simulatedOutcome }, { 'idempotency-key': key });
+  async checkout(
+    addressId: string,
+    paymentMethod = 'upi',
+    simulatedOutcome = 'success',
+    key = randomBytes(12).toString('hex'),
+  ) {
+    const quote = (await this.get('/api/cart')).body.quote;
+    return this.post(
+      '/api/orders/checkout',
+      { quote, addressId, paymentMethod, simulatedOutcome },
+      { 'idempotency-key': key },
+    );
   }
 }
 
@@ -202,7 +243,12 @@ export async function newShopper(stack: Stack) {
 /** Creates an administrator directly in the auth database (registration only creates customers). */
 export async function newAdmin(stack: Stack) {
   const email = uniqueEmail('admin');
-  await stack.services.auth.models.User.create({ name: 'Test Admin', email, passwordHash: await bcrypt.hash('admin-pass-123', 4), role: 'admin' });
+  await stack.services.auth.models.User.create({
+    name: 'Test Admin',
+    email,
+    passwordHash: await bcrypt.hash('admin-pass-123', 4),
+    role: 'admin',
+  });
   const s = await new Shopper(stack.gatewayUrl).init();
   return s.login(email, 'admin-pass-123');
 }
@@ -215,10 +261,26 @@ export interface TestProduct {
 }
 
 /** Inserts categories and products straight into the product service's database. */
-export async function seedCatalog(stack: Stack, items: Partial<{ name: string; brand: string; category: string; price: number; mrp: number; stock: number; tags: string[] }>[]) {
+export async function seedCatalog(
+  stack: Stack,
+  items: Partial<{
+    name: string;
+    brand: string;
+    category: string;
+    price: number;
+    mrp: number;
+    stock: number;
+    tags: string[];
+  }>[],
+) {
   const { Category, Product } = stack.services.product.models;
   const cats = [...new Set(items.map((i) => i.category ?? 'audio'))];
-  for (const c of cats) await Category.updateOne({ slug: c }, { $setOnInsert: { slug: c, name: c.toUpperCase() } }, { upsert: true });
+  for (const c of cats)
+    await Category.updateOne(
+      { slug: c },
+      { $setOnInsert: { slug: c, name: c.toUpperCase() } },
+      { upsert: true },
+    );
   const docs = await Product.insertMany(
     items.map((i, n) => {
       const name = i.name ?? `Test Product ${n}`;
@@ -246,7 +308,11 @@ export async function productState(stack: Stack, id: string) {
   return { stock: p!.stock, reserved: p!.reserved, soldCount: p!.soldCount };
 }
 
-export async function waitFor<T>(fn: () => Promise<T | undefined | null | false>, timeoutMs = 15_000, intervalMs = 100): Promise<T> {
+export async function waitFor<T>(
+  fn: () => Promise<T | undefined | null | false>,
+  timeoutMs = 15_000,
+  intervalMs = 100,
+): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const v = await fn();

@@ -1,8 +1,17 @@
 import type { Types } from 'mongoose';
-import { conflict, HttpError, notFound, type Cache, type Logger, type Metrics } from '@shopsphere/shared/server';
+import {
+  conflict,
+  HttpError,
+  notFound,
+  type Cache,
+  type Logger,
+  type Metrics,
+} from '@shopsphere/shared/server';
 import type { ProductModels, ReservationStatus } from './models.js';
 
 export interface ReserveItem {
+  unitPrice?: number;
+  mrp?: number;
   productId: string;
   quantity: number;
 }
@@ -44,16 +53,29 @@ export function createInventory(deps: {
   function merge(items: ReserveItem[]): ReserveItem[] {
     const m = new Map<string, number>();
     for (const i of items) m.set(i.productId, (m.get(i.productId) ?? 0) + i.quantity);
-    return [...m].map(([productId, quantity]) => ({ productId, quantity }));
+    return [...m].map(([productId, quantity]) => ({
+      ...items.find((i) => i.productId === productId),
+      productId,
+      quantity,
+    }));
   }
 
   function replay(r: ReservationLean) {
     switch (r.status) {
       case 'held':
       case 'committed':
-        return { reservationId: r.reservationId, status: r.status, expiresAt: r.expiresAt.toISOString(), replayed: true };
+        return {
+          reservationId: r.reservationId,
+          status: r.status,
+          expiresAt: r.expiresAt.toISOString(),
+          replayed: true,
+        };
       case 'failed':
-        throw conflict('Some items are no longer available in the requested quantity', 'OUT_OF_STOCK', r.failure?.items ?? []);
+        throw conflict(
+          'Some items are no longer available in the requested quantity',
+          'OUT_OF_STOCK',
+          r.failure?.items ?? [],
+        );
       case 'pending':
         throw conflict('This reservation is still being processed', 'RESERVATION_IN_PROGRESS');
       default:
@@ -71,7 +93,14 @@ export function createInventory(deps: {
       const p = byId.get(i.productId);
       const available = p?.active ? p.stock : 0;
       return available < i.quantity
-        ? [{ productId: i.productId, name: p?.name ?? 'Unavailable product', requested: i.quantity, available }]
+        ? [
+            {
+              productId: i.productId,
+              name: p?.name ?? 'Unavailable product',
+              requested: i.quantity,
+              available,
+            },
+          ]
         : [];
     });
   }
@@ -80,10 +109,18 @@ export function createInventory(deps: {
     const items = merge(input.items);
     const expiresAt = new Date(Date.now() + deps.reservationTtlMinutes * 60_000);
     try {
-      await Reservation.create({ reservationId: input.reservationId, orderId: input.orderId, items, status: 'pending', expiresAt });
+      await Reservation.create({
+        reservationId: input.reservationId,
+        orderId: input.orderId,
+        items,
+        status: 'pending',
+        expiresAt,
+      });
     } catch (err) {
       if ((err as { code?: number }).code !== 11000) throw err;
-      const existing = await Reservation.findOne({ reservationId: input.reservationId }).lean<ReservationLean>();
+      const existing = await Reservation.findOne({
+        reservationId: input.reservationId,
+      }).lean<ReservationLean>();
       if (!existing) throw err;
       metrics.inc('inventory_reservations_total', { outcome: 'replayed' });
       return replay(existing);
@@ -93,7 +130,12 @@ export function createInventory(deps: {
     let failedAt = -1;
     for (const [idx, item] of items.entries()) {
       const doc = await Product.findOneAndUpdate(
-        { _id: item.productId, active: true, stock: { $gte: item.quantity } },
+        {
+          _id: item.productId,
+          ...(item.unitPrice !== undefined ? { price: item.unitPrice, mrp: item.mrp } : {}),
+          active: true,
+          stock: { $gte: item.quantity },
+        },
         { $inc: { stock: -item.quantity, reserved: item.quantity } },
         { returnDocument: 'after', projection: { slug: 1 } },
       ).lean();
@@ -117,20 +159,47 @@ export function createInventory(deps: {
       await invalidate(applied.map((a) => a.slug));
       metrics.inc('inventory_reservations_total', { outcome: 'out_of_stock' });
       logger.info(
-        { event: 'reservation_failed', reservationId: input.reservationId, orderId: input.orderId, shortages: shortages.length },
+        {
+          event: 'reservation_failed',
+          reservationId: input.reservationId,
+          orderId: input.orderId,
+          shortages: shortages.length,
+        },
         'Reservation failed: insufficient stock',
       );
-      throw conflict('Some items are no longer available in the requested quantity', 'OUT_OF_STOCK', shortages);
+      if (!shortages.length)
+        throw conflict(
+          'Product prices have changed. Please review your updated total before proceeding.',
+          'PRICE_CHANGED',
+        );
+      throw conflict(
+        'Some items are no longer available in the requested quantity',
+        'OUT_OF_STOCK',
+        shortages,
+      );
     }
 
-    await Reservation.updateOne({ reservationId: input.reservationId, status: 'pending' }, { $set: { status: 'held' } });
+    await Reservation.updateOne(
+      { reservationId: input.reservationId, status: 'pending' },
+      { $set: { status: 'held' } },
+    );
     await invalidate(applied.map((a) => a.slug));
     metrics.inc('inventory_reservations_total', { outcome: 'held' });
     logger.info(
-      { event: 'reservation_held', reservationId: input.reservationId, orderId: input.orderId, units: items.reduce((n, i) => n + i.quantity, 0) },
+      {
+        event: 'reservation_held',
+        reservationId: input.reservationId,
+        orderId: input.orderId,
+        units: items.reduce((n, i) => n + i.quantity, 0),
+      },
       'Stock reserved',
     );
-    return { reservationId: input.reservationId, status: 'held' as const, expiresAt: expiresAt.toISOString(), replayed: false };
+    return {
+      reservationId: input.reservationId,
+      status: 'held' as const,
+      expiresAt: expiresAt.toISOString(),
+      replayed: false,
+    };
   }
 
   async function transition(reservationId: string, from: ReservationStatus, to: ReservationStatus) {
@@ -146,13 +215,17 @@ export function createInventory(deps: {
     if (!r) {
       const existing = await Reservation.findOne({ reservationId }).lean<ReservationLean>();
       if (!existing) throw notFound('Reservation');
-      if (existing.status === 'committed' || existing.status === 'restocked') return { reservationId, status: existing.status };
+      if (existing.status === 'committed' || existing.status === 'restocked')
+        return { reservationId, status: existing.status };
       if (existing.status === 'released')
         throw conflict('The reservation expired before payment completed', 'RESERVATION_EXPIRED');
       throw conflict(`Reservation is ${existing.status}`, 'RESERVATION_INVALID_STATE');
     }
     for (const i of r.items) {
-      await Product.updateOne({ _id: i.productId }, { $inc: { reserved: -i.quantity, soldCount: i.quantity } });
+      await Product.updateOne(
+        { _id: i.productId },
+        { $inc: { reserved: -i.quantity, soldCount: i.quantity } },
+      );
     }
     metrics.inc('inventory_reservations_total', { outcome: 'committed' });
     logger.info({ event: 'reservation_committed', reservationId }, 'Reserved stock committed as sold');
@@ -165,8 +238,10 @@ export function createInventory(deps: {
       const existing = await Reservation.findOne({ reservationId }).lean<ReservationLean>();
       // Releasing something that never got reserved is a no-op, so compensation can always be retried safely.
       if (!existing) return { reservationId, status: 'not_found' as const };
-      if (['failed', 'released', 'restocked'].includes(existing.status)) return { reservationId, status: existing.status };
-      if (existing.status === 'pending') throw conflict('This reservation is still being processed', 'RESERVATION_IN_PROGRESS');
+      if (['failed', 'released', 'restocked'].includes(existing.status))
+        return { reservationId, status: existing.status };
+      if (existing.status === 'pending')
+        throw conflict('This reservation is still being processed', 'RESERVATION_IN_PROGRESS');
       throw conflict('Committed stock must be restocked, not released', 'RESERVATION_COMMITTED');
     }
     const slugs: string[] = [];
@@ -213,7 +288,10 @@ export function createInventory(deps: {
    */
   async function reconcile() {
     const now = new Date();
-    const expired = await Reservation.find({ status: 'held', expiresAt: { $lt: now } }, { reservationId: 1 }).lean();
+    const expired = await Reservation.find(
+      { status: 'held', expiresAt: { $lt: now } },
+      { reservationId: 1 },
+    ).lean();
     let expiredReleased = 0;
     for (const r of expired) {
       const out = await release(r.reservationId, 'expired');
@@ -246,10 +324,21 @@ export function createInventory(deps: {
         );
         if (res.modifiedCount) {
           corrections.push({ productId: p._id.toString(), slug: p.slug, from: p.reserved, to: want });
-          logger.warn({ event: 'inventory_drift_corrected', productId: p._id.toString(), from: p.reserved, to: want }, 'Reserved counter corrected');
+          logger.warn(
+            { event: 'inventory_drift_corrected', productId: p._id.toString(), from: p.reserved, to: want },
+            'Reserved counter corrected',
+          );
         }
       } else if (p.reserved < want) {
-        logger.warn({ event: 'inventory_drift_detected', productId: p._id.toString(), reserved: p.reserved, expected: want }, 'Reserved counter lower than outstanding reservations');
+        logger.warn(
+          {
+            event: 'inventory_drift_detected',
+            productId: p._id.toString(),
+            reserved: p.reserved,
+            expected: want,
+          },
+          'Reserved counter lower than outstanding reservations',
+        );
       }
     }
     await invalidate(corrections.map((c) => c.slug));

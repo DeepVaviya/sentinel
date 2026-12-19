@@ -12,6 +12,8 @@ export function createCartModels(conn: Connection, instrument: Instrument = (s) 
             {
               productId: { type: String, required: true },
               quantity: { type: Number, required: true, min: 1 },
+              lineKey: String,
+              removed: { type: Number, default: 0 },
               addedAt: { type: Date, default: Date.now },
             },
             { _id: false },

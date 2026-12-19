@@ -30,11 +30,14 @@ describe('background jobs', () => {
     const { s, order } = await placeOrder('cod');
     expect(order.status).toBe('CONFIRMED');
 
-    const delivered = await waitFor(async () => {
-      const o = (await s.get(`/api/orders/${order.id}`)).body;
-      return o.status === 'DELIVERED' ? o : null;
-    });
+    // DELIVERED is saved before the same job collects COD and updates the order.
+    const queue = stack.services.order.queues[QUEUES.orderStatus];
+    await waitFor(async () => (await queue.getJobState(`deliver-${order.id}`)) === 'completed');
+    const { body: delivered } = await s.get(`/api/orders/${order.id}`).expect(200);
+    expect(delivered.status).toBe('DELIVERED');
     expect(delivered.payment.status).toBe('cod_collected');
+    const payments = await s.get(`/api/payments/order/${order.id}`).expect(200);
+    expect(payments.body.items).toMatchObject([{ method: 'cod', status: 'cod_collected' }]);
     expect(delivered.statusHistory.map((h: { status: string }) => h.status)).toEqual(['PENDING', 'PAYMENT_PROCESSING', 'CONFIRMED', 'SHIPPED', 'DELIVERED']);
 
     const inbox = await waitFor(async () => {
@@ -126,13 +129,15 @@ describe('background jobs', () => {
     const s = await newShopper(stack);
     const addressId = await s.addAddress();
     await s.post('/api/cart/items', { productId: p[0]!.id, quantity: 1 });
+    const { body: cart } = await s.get('/api/cart').expect(200);
+    expect(cart.quote).toEqual(expect.any(String));
     const corr = 'checkout-corr-abcdef123456';
     const r = await s.agent
       .post('/api/orders/checkout')
       .set('x-csrf-token', s.csrf)
       .set('idempotency-key', 'corr-test-key-1234567890')
       .set('x-correlation-id', corr)
-      .send({ addressId, paymentMethod: 'upi', simulatedOutcome: 'success' });
+      .send({ quote: cart.quote, addressId, paymentMethod: 'upi', simulatedOutcome: 'success' });
     expect(r.status).toBe(201);
     await waitFor(() => Promise.resolve(workerLogs.lines.some((l) => l.event === 'job_completed' && l.correlationId === corr && l.queue === QUEUES.orderConfirmation)));
   });

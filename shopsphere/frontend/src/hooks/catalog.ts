@@ -7,6 +7,7 @@ export function useCategories() {
   return useQuery({
     queryKey: keys.categories,
     queryFn: () => api<{ items: Category[] }>('/categories'),
-    staleTime: 10 * 60_000,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }

@@ -34,7 +34,7 @@ export class HttpTransport {
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 
-  async post<T = unknown>(path: string, body: unknown): Promise<T> {
+  async prepare(body: unknown) {
     const json = JSON.stringify(body);
     const headers: Record<string, string> = {
       'content-type': 'application/json',
@@ -44,9 +44,18 @@ export class HttpTransport {
     };
     let payload: string | Uint8Array = json;
     if (this.opts.compression && json.length > COMPRESS_OVER_BYTES) {
-      payload = new Uint8Array(await gzip(json, { level: zlibConstants.Z_BEST_SPEED }));
+      payload = await gzip(json, { level: zlibConstants.Z_BEST_SPEED });
       headers['content-encoding'] = 'gzip';
     }
+    return { payload, headers };
+  }
+  async post<T = unknown>(path: string, body: unknown): Promise<T> {
+    return this.deliver(path, await this.prepare(body));
+  }
+  async deliver<T>(
+    path: string,
+    { payload, headers }: Awaited<ReturnType<HttpTransport['prepare']>>,
+  ): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.opts.endpoint}/api/v1/telemetry${path}`, {
@@ -57,7 +66,11 @@ export class HttpTransport {
       });
     } catch (err) {
       const e = err as Error;
-      throw new TransportError(e.name === 'TimeoutError' ? 'Request timed out' : `Network error: ${e.message}`, null, false);
+      throw new TransportError(
+        e.name === 'TimeoutError' ? 'Request timed out' : `Network error: ${e.message}`,
+        null,
+        false,
+      );
     }
     const text = await res.text().catch(() => '');
     if (!res.ok) {
@@ -68,7 +81,13 @@ export class HttpTransport {
       } catch {
         /* non-JSON error body */
       }
-      const permanent = res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 413 || res.status === 422;
+      const permanent =
+        res.status === 400 ||
+        res.status === 401 ||
+        res.status === 403 ||
+        res.status === 404 ||
+        res.status === 413 ||
+        res.status === 422;
       throw new TransportError(message, res.status, permanent);
     }
     try {
@@ -82,7 +101,13 @@ export class HttpTransport {
 /** Runs fn with exponential backoff + jitter until success, a permanent error, or maxRetries. */
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  opts: { maxRetries: number; onRetry?: (attempt: number, err: TransportError) => void; isStopped?: () => boolean; sleep?: (ms: number) => Promise<void>; baseMs?: number },
+  opts: {
+    maxRetries: number;
+    onRetry?: (attempt: number, err: TransportError) => void;
+    isStopped?: () => boolean;
+    sleep?: (ms: number) => Promise<void>;
+    baseMs?: number;
+  },
 ): Promise<T> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
   for (let attempt = 0; ; attempt++) {

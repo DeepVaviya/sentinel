@@ -18,7 +18,11 @@ interface RedisLike {
  * never keys, arguments or values. Hit/miss accounting belongs to the cache layer: call
  * client.recordCacheLookup(hit) where the app decides whether a lookup was a hit.
  */
-export function instrumentIoredis(client: SentinelClient, redis: RedisLike) {
+export function instrumentIoredis(
+  client: SentinelClient | null,
+  redis: RedisLike,
+  observe?: (ms: number, ok: boolean) => void,
+) {
   const tagged = redis as unknown as Record<symbol, unknown>;
   if (tagged[INSTRUMENTED]) return;
   tagged[INSTRUMENTED] = true;
@@ -26,16 +30,25 @@ export function instrumentIoredis(client: SentinelClient, redis: RedisLike) {
   redis.sendCommand = function (command: CommandLike, ...rest: unknown[]) {
     const start = performance.now();
     const result = original(command, ...rest);
+    const record = (ok: boolean) => {
+      try {
+        const ms = performance.now() - start;
+        client?.recordCacheCommand(ms, ok);
+        observe?.(ms, ok);
+      } catch {
+        /* monitoring only */
+      }
+    };
     const p = command?.promise;
     if (p && typeof p.then === 'function') {
       p.then(
-        () => client.recordCacheCommand(performance.now() - start, true),
-        () => client.recordCacheCommand(performance.now() - start, false),
+        () => record(true),
+        () => record(false),
       );
     }
     return result;
   };
-  trackRedisConnection(client, redis);
+  if (client) trackRedisConnection(client, redis);
 }
 
 /** Reports ioredis connection state changes without timing commands. */
@@ -45,5 +58,7 @@ export function trackRedisConnection(client: SentinelClient, redis: Pick<RedisLi
   redis.on('end', () => client.setCacheConnection('disconnected'));
   redis.on('close', () => client.setCacheConnection('disconnected'));
   redis.on('error', () => client.cache.error());
-  client.setCacheConnection(redis.status === 'ready' ? 'connected' : redis.status === 'end' ? 'disconnected' : 'connecting');
+  client.setCacheConnection(
+    redis.status === 'ready' ? 'connected' : redis.status === 'end' ? 'disconnected' : 'connecting',
+  );
 }

@@ -12,3 +12,4 @@ export * from './redis.js';
 export * from './service-client.js';
 export * from './util.js';
 export * from './base.js';
+export {observer} from './observability.js';

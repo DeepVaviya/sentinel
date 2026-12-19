@@ -104,3 +104,40 @@ npm run benchmark:sdk -- --seconds 10 --rounds 4 --concurrency 16 --rate 300
 ```
 
 Close other heavy apps first, and compare against the A/A control row.
+
+## 2026-12-19 stabilization runs
+
+**The 5% goal remains open.** Windows denied the standard esbuild child process and Node fork IPC with spawn EPERM. The fallback uses Rolldown-built SDK code and separate Node workers for the target and collector. The pre-change run used a temporary equivalent wrapper. The checked-in harness now supports the same option. The default still uses separate processes. Use Node 22.22.2 with a built SDK and run:
+
+    node scripts/benchmark/sdk-overhead.mjs --workers --seconds 10 --rounds 4 --concurrency 16 --rate 300
+
+The handler, load, 2 s warm-up, 2 s flush, system sampling, errors, 100% spans and collector remain the same. Threads share process CPU and RSS. The host was also used for development and validation. Results are directional. The historical separate-process run above is not directly comparable.
+
+| Run | 300/s mean off → on | Saturated mean off → on | Saturated req/s off → on | A/A latency noise |
+|---|---|---|---|---|
+| Before, worker fallback | 3.52 → 7.45 ms (+111.9%) | 12.46 → 18.84 ms (+51.2%) | 1290.82 → 1032.95 (−20.0%) | −34.7% |
+| Initial changes | 3.40 → 3.95 ms (+16.2%) | 12.09 → 14.91 ms (+23.3%) | 1318.30 → 1072.28 (−18.7%) | +1.7% |
+| Final changes | 3.05 → 3.31 ms (+8.4%) | 9.11 → 10.73 ms (+17.8%) | 1748.83 → 1491.88 (−14.7%) | +0.2% |
+
+The first run had an enabled fixed-rate round at 19.53 ms and unusually large A/A drift. Do not infer a speedup from the before/after difference. Final fixed-rate throughput was 300.08 vs 300.00 requests/s. Fixed-rate p95 rose from 5.06 to 5.94 ms and p99 from 7.98 to 10.06 ms. Saturation p95 rose from 14.10 to 16.83 ms and p99 from 18.39 to 21.93 ms. With standalone SDK context the final saturation mean rose 30.2% and throughput fell 23.8%.
+
+In the three final enabled healthy comparisons the collector counted all 15,266 / 71,130 / 62,606 events, with zero dropped, failed or buffered after shutdown. This includes warm-up. A/A is a noise control, never evidence of meeting the goal.
+
+### Profiling
+
+A separate diagnostic loop recorded HTTP, DB, cache and spans for 200 groups of 490 requests, flushing to an in-process fetch stub with gzip enabled. The CPU profile attributed 189 samples to timestamp formatting, 139 to transport preparation and 27 to GC. Changes reuse identical millisecond ISO strings, avoid extra middleware closures and BigInt conversions, avoid duplicate aggregate lookups, keep span fields stable and prepare each payload once across retries without copying gzip buffers. Queue cardinality is bounded. All 98,600 diagnostic events were reported in both runs. The profiled first loop spent 603 ms recording and 833 ms flushing, with 36 GC observations and 12.85 ms event-loop p99. A later unprofiled loop measured 229 ms and 731 ms, 33 GC observations and 8.41 ms p99. These loops differ in profiler overhead and cannot quantify production gains.
+
+### Final failure tests
+
+Each scenario sustained 300 requests/s with zero client transport errors. The deliberate HTTP 500 workload remained enabled. The numbers are from the health snapshot before shutdown.
+
+| Collector / buffer | Mean ms | p99 ms | Buffered | Dropped | Failed batches | Retries |
+|---|---:|---:|---:|---:|---:|---:|
+| SDK disabled, refused | 3.05 | 7.01 | 0 | 0 | 0 | 0 |
+| Available | 3.19 | 7.84 | 0 | 0 | 0 | 0 |
+| Refused | 3.75 | 11.55 | 2307 | 1500 | 3 | 6 |
+| HTTP 503 | 3.40 | 9.38 | 1811 | 2000 | 4 | 8 |
+| 3 s response, 1 s timeout | 3.93 | 11.78 | 2302 | 1500 | 3 | 3 |
+| 10-event buffer | 3.35 | 8.97 | 0 | 3775 | 0 | 0 |
+
+Before the changes the refused, HTTP 503 and timeout runs measured 3.20, 3.53 and 5.08 ms, with 1500, 2000 and 1500 drops respectively. The 10-event buffer dropped 3770. A healthy collector cannot recover events already discarded during an outage. Lower drop counts during a single snapshot can also mean more events are waiting to retry.

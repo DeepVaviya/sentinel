@@ -1,5 +1,10 @@
 // Benchmark target: a small Express service with a ShopSphere-like request (async I/O hops, hashing,
 // JSON). Started as a child process by sdk-overhead.mjs. MODE=disabled|enabled.
+import { parentPort } from 'node:worker_threads';
+if (parentPort) {
+  process.send = (m) => parentPort.postMessage(m);
+  parentPort.on('message', (m) => process.emit('message', m));
+}
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import express from 'express';
@@ -40,7 +45,12 @@ if (appContext) {
   });
 }
 app.use(expressMiddleware(client, appContext ? { contextResolver: (_req, res) => res.locals.ctx } : {}));
-const catalog = Array.from({ length: 40 }, (_, i) => ({ id: i, name: `Product ${i}`, price: 100 + i, tags: ['a', 'b', 'c'] }));
+const catalog = Array.from({ length: 40 }, (_, i) => ({
+  id: i,
+  name: `Product ${i}`,
+  price: 100 + i,
+  tags: ['a', 'b', 'c'],
+}));
 
 app.get('/api/products/:id', async (req, res) => {
   const t0 = performance.now();
@@ -69,7 +79,12 @@ app.get('/__stats', async (_req, res) => {
   const wallMs = performance.now() - wallMark;
   await client.flush().catch(() => undefined);
   const mem = process.memoryUsage();
-  res.json({ cpuPct: ((cpu.user + cpu.system) / 1000 / wallMs) * 100, rssMb: mem.rss / 1048576, heapMb: mem.heapUsed / 1048576, sdk: client.status() });
+  res.json({
+    cpuPct: ((cpu.user + cpu.system) / 1000 / wallMs) * 100,
+    rssMb: mem.rss / 1048576,
+    heapMb: mem.heapUsed / 1048576,
+    sdk: client.status(),
+  });
 });
 
 const server = app.listen(port, '127.0.0.1', () => process.send?.({ port: server.address().port }));

@@ -75,7 +75,7 @@ export function createTelemetryRouter(services: Services): Router {
     const [project, key, list] = await Promise.all([
       Project.findById(p.projectId).select('name').lean(),
       IngestionKey.findById(p.keyId).select('prefix last4 name').lean(),
-      MonitoredService.find({ project: p.projectId }).select('name environment status lastHeartbeatAt lastTelemetryAt instances.instanceId').lean(),
+      MonitoredService.find({ project: p.projectId }).select('name environment status lastHeartbeatAt lastTelemetryAt instances.lastSeenAt').lean(),
     ]);
     const data: IntegrationVerifyDTO = {
       project: { id: p.projectId, name: project?.name ?? '' },
@@ -87,7 +87,7 @@ export function createTelemetryRouter(services: Services): Router {
         status: s.status as ServiceStatus,
         lastHeartbeatAt: s.lastHeartbeatAt?.toISOString() ?? null,
         lastTelemetryAt: s.lastTelemetryAt?.toISOString() ?? null,
-        instances: s.instances?.length ?? 0,
+        instances: s.instances?.filter((i) => i.lastSeenAt && Date.now() - i.lastSeenAt.getTime() <= env.live.offlineAfterMs).length ?? 0,
       })),
     };
     res.json({ data });

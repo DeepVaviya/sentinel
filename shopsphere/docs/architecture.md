@@ -61,7 +61,7 @@ order-service                         product-service         cart-service      
   │ POST payments ───────────────────────────────────────────────────────────────► │ simulated outcome
   │ success: commit reservation ───► │ reserved → sold
   │          → CONFIRMED, remove ordered lines ───────────────► │, enqueue confirmation + fulfilment
-  │ decline/timeout: → PAYMENT_FAILED (stock stays held until the TTL), enqueue failure email
+  │ decline/timeout: → PAYMENT_FAILED (stock is released), enqueue failure email
   │ any step failed halfway: pendingCompensation = void/refund + release; reconcile retries it
 ```
 
@@ -104,7 +104,7 @@ Queues are created by `createQueues()` with the prefix `<SHOP_REDIS_PREFIX>:bull
 
 - **Lists.** List keys include a catalogue version number. Any product, inventory or category change runs `INCR` on it, which retires every cached list and recommendation at once.
 - **Details.** Detail entries are deleted by slug.
-- **Carts.** The cart service caches each user's raw cart and deletes it on every change.
+- **Carts.** Cart views read current lines from MongoDB, refresh the raw cache and reprice through product HTTP. The cache is invalidated on writes.
 - **Sessions.** The session cache is deleted on logout and on password change.
 
 ## Observability
@@ -140,3 +140,15 @@ Queues are created by `createQueues()` with the prefix `<SHOP_REDIS_PREFIX>:bull
 - **Server state.** It lives in the query cache only. Prices shown in the cart and checkout come from the server's `CartView`.
 - **Fallbacks.** Images fall back to `/placeholder.svg`. Every page has loading skeletons, empty states and error states with request IDs.
 - **Admin charts.** Daily revenue and sign-ups are single-series bar charts with hover/focus tooltips and a table view. Breakdowns use labelled bars. Status colours always come with an icon and a text label.
+
+## Consistency during concurrent changes
+
+The cart supplies a canonical comparison string of product IDs, quantities, selling prices, MRPs and every totals field. The order service recomputes it before creating or retrying an order. The payment amount always comes from that server calculation. Each stock reservation atomically checks both prices. Price writes require zero reserved units and unchanged prior prices. Partial reservation failures unwind prior holds. A fresh explicit customer action is required after a conflict.
+
+Each new cart line has a random identity and a monotonically increasing count of removed units. Checkout records the identity and quantity boundary. Cleanup removes only units below that boundary and can be replayed after an interruption. Old cart lines with no identity match only legacy lines. The order retains pending cleanup until acknowledgment. Redis queue submissions use deterministic IDs. Failed notification submissions and outstanding delivery work persist on orders for reconciliation alongside confirmation and shipment jobs. The worker installs its schedule on Redis readiness and retries setup on failure.
+
+The product service owns categories and verified reviews. It checks delivery through the order service's internal HTTP endpoint. Review ownership, duplicate prevention, and rating recalculation use one atomic product update. Public responses omit buyer identifiers. Original demo rating fields remain unchanged.
+
+## OpenTelemetry
+
+See [signal ownership](../../docs/observability/ARCHITECTURE.md). Explicit ESM bootstrap precedes the service modules. One span represents the incoming HTTP request with its resolved Express route. Database and Redis timing use the existing hooks. Workers continue the producer trace across queue retries.

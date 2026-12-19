@@ -1,8 +1,7 @@
-import { loadShopConfig, requireInternalToken, runProcess } from '@shopsphere/shared/server';
-import { createWorkersService } from './service.js';
-
-const config = loadShopConfig();
-requireInternalToken(config);
+import { bootstrap } from '@shopsphere/shared/bootstrap';
+const config = bootstrap('workers');
+const { runProcess } = await import('@shopsphere/shared/server');
+const { createWorkersService } = await import('./service.js');
 const svc = createWorkersService(config);
 
 await runProcess({

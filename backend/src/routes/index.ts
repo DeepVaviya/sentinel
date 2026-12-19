@@ -1,3 +1,4 @@
+import { observability } from '../controllers/observability.js';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env.js';
@@ -77,6 +78,7 @@ export function createApiRouter(services: Services): Router {
   router.post('/simulations/recover', requirePermission('recovery:approve'), simulations.recover);
 
   // Phase 3: LIVE monitoring reads (real SDK telemetry; never mixed with simulation data)
+  router.use('/observability', observability());
   router.get('/monitoring/services', requirePermission('project:read'), live.services);
   router.get('/monitoring/overview', requirePermission('project:read'), live.overview);
   router.get('/monitoring/metrics', requirePermission('project:read'), live.metrics);
@@ -95,8 +97,16 @@ export function createApiRouter(services: Services): Router {
   // Phase 3: project ingestion keys for the SDK
   router.get('/projects/:id/ingestion-keys', requirePermission('integration:read'), keys.list);
   router.post('/projects/:id/ingestion-keys', requirePermission('integration:manage'), keys.create);
-  router.post('/projects/:id/ingestion-keys/:keyId/revoke', requirePermission('integration:manage'), keys.revoke);
-  router.post('/projects/:id/ingestion-keys/:keyId/rotate', requirePermission('integration:manage'), keys.rotate);
+  router.post(
+    '/projects/:id/ingestion-keys/:keyId/revoke',
+    requirePermission('integration:manage'),
+    keys.revoke,
+  );
+  router.post(
+    '/projects/:id/ingestion-keys/:keyId/rotate',
+    requirePermission('integration:manage'),
+    keys.rotate,
+  );
 
   return router;
 }

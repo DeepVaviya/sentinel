@@ -44,11 +44,14 @@ A real target to monitor, in `shopsphere/`, independent from Sentinel (own ports
   - `/health`, `/ready` and `/metrics` (measured counters, latency quantiles, DB, cache, dependency, job and queue metrics)
   - structured JSON logs with request and correlation IDs propagated across services and jobs, error classes and redaction
 - ✅ Reproducible seed (108 products in INR with credited Unsplash photos, demo accounts, 45 days of labelled history) and Docker Compose (MongoDB 27019, Redis 6380, named volumes)
-- ✅ 76 automated tests (68 integration against real MongoDB and Redis, 8 frontend unit tests)
+- ✅ 86 automated ShopSphere checks including role, quote, cleanup, verified review and category regressions. See the [run report](docs/stabilization.md) for Redis-dependent checks still outstanding.
 - ⬜ Synthetic traffic generator and reversible fault switches (moved to Phase 5, where controlled experiments need them)
 - ⬜ Playwright end-to-end tests (Phase 11)
 
-## Phase 3: Sentinel monitoring SDK and live monitoring ✅
+## Phase 3: Sentinel monitoring SDK and live monitoring 🟡
+
+- Implemented dependency-aware health, fresh evidence and persisted recovery progress, active instance counts and SDK delivery diagnostics.
+- Open work includes full Redis outage and reconnect verification and the SDK performance target.
 
 Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulation data.
 
@@ -76,15 +79,14 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
   - rules: heartbeat stopped, sustained CPU, sustained memory, error rate, slow API, slow DB, growing queue backlog
   - minimum samples, sustained windows, hysteresis, cooldowns, no duplicates, stored evidence, auto-resolve
   - no ML diagnosis of real telemetry and no recovery actions
-- 🟡 SDK overhead benchmark (`npm run benchmark:sdk`): the < 5% latency target is met only at moderate fixed load, not under CPU saturation. See [docs/sdk-benchmark.md](docs/sdk-benchmark.md).
+- 🟡 SDK overhead benchmark (`npm run benchmark:sdk`): the 5% goal remains open at fixed load and under saturation. See [docs/sdk-benchmark.md](docs/sdk-benchmark.md).
 - ⬜ Organization invitations, member roles UI and audit log viewer (not part of the Phase 3 spec; still open)
 
-## Phase 4: OpenTelemetry and real application monitoring ⬜
+## Phase 4: OpenTelemetry and production observability 🟡
 
-- OpenTelemetry traces and metrics from ShopSphere; Prometheus-compatible scraping
-- Log Explorer and Distributed Traces pages
-- Trace IDs linking requests, database calls and worker spans
-- Replace simulated samples with ingested telemetry (the simulator stays available for demos)
+- Implemented optional Node tracing, metrics, collector, Prometheus, Jaeger and Grafana configuration.
+- Added trace and log explorers, dependency graph, rule-based analysis, incident snapshots, reliability and infrastructure health. Simulation stays separate.
+- Pending [local runtime checks](docs/observability/MANUAL_TESTING.md), real package and container compatibility checks, and overhead measurement.
 
 ## Phase 5: Dataset generation and controlled experiments ⬜
 

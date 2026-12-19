@@ -1,4 +1,13 @@
-import type { CacheEvent, DbEvent, DbOperationStats, HttpEvent, HttpRouteStats, JobStats, QueueEvent, QueueSnapshot } from '../types/index.js';
+import type {
+  CacheEvent,
+  DbEvent,
+  DbOperationStats,
+  HttpEvent,
+  HttpRouteStats,
+  JobStats,
+  QueueEvent,
+  QueueSnapshot,
+} from '../types/index.js';
 import { newId } from '../utils/index.js';
 import { LatencyRecorder } from './histogram.js';
 
@@ -6,17 +15,22 @@ const OTHER = '[other]';
 
 /** Per-window HTTP aggregation keyed by method + normalized route. Bounded by maxRoutes. */
 export class HttpAggregator {
-  private routes = new Map<string, { method: string; route: string; rec: LatencyRecorder; s: number[]; aborted: number }>();
+  private routes = new Map<
+    string,
+    { method: string; route: string; rec: LatencyRecorder; s: number[]; aborted: number }
+  >();
   private windowStart = Date.now();
   constructor(private readonly maxRoutes: number) {}
 
   record(method: string, route: string, status: number, durationMs: number, aborted = false) {
     let key = `${method} ${route}`;
-    if (!this.routes.has(key) && this.routes.size >= this.maxRoutes) {
-      key = `${method} ${OTHER}`;
-      route = OTHER;
-    }
     let r = this.routes.get(key);
+    if (!r && this.routes.size >= this.maxRoutes) {
+      method = 'OTHER';
+      key = OTHER;
+      route = OTHER;
+      r = this.routes.get(key);
+    }
     if (!r) {
       r = { method, route, rec: new LatencyRecorder(), s: [0, 0, 0, 0], aborted: 0 };
       this.routes.set(key, r);
@@ -47,25 +61,39 @@ export class HttpAggregator {
       aborted: r.aborted,
     }));
     this.routes.clear();
-    return { type: 'http', id: newId(), ts: new Date(now).toISOString(), windowSec: Math.round(windowSec * 1000) / 1000, routes };
+    return {
+      type: 'http',
+      id: newId(),
+      ts: new Date(now).toISOString(),
+      windowSec: Math.round(windowSec * 1000) / 1000,
+      routes,
+    };
   }
 }
 
 /** Per-window database aggregation keyed by collection + operation (never query values). */
 export class DbAggregator {
-  private ops = new Map<string, { collection: string; operation: string; rec: LatencyRecorder; errors: number; slow: number }>();
+  private ops = new Map<
+    string,
+    { collection: string; operation: string; rec: LatencyRecorder; errors: number; slow: number }
+  >();
   private windowStart = Date.now();
   connection: DbEvent['connection'] = { state: 'unknown' };
   system = 'mongodb';
-  constructor(private readonly slowMs: number, private readonly maxKeys = 300) {}
+  constructor(
+    private readonly slowMs: number,
+    private readonly maxKeys = 300,
+  ) {}
 
   record(collection: string, operation: string, durationMs: number, ok = true) {
     let key = `${collection}.${operation}`;
-    if (!this.ops.has(key) && this.ops.size >= this.maxKeys) {
-      key = `${OTHER}.${operation}`;
-      collection = OTHER;
-    }
     let o = this.ops.get(key);
+    if (!o && this.ops.size >= this.maxKeys) {
+      operation = OTHER;
+      key = OTHER;
+      collection = OTHER;
+      o = this.ops.get(key);
+    }
     if (!o) {
       o = { collection, operation, rec: new LatencyRecorder(), errors: 0, slow: 0 };
       this.ops.set(key, o);
@@ -88,7 +116,15 @@ export class DbAggregator {
       slow: o.slow,
     }));
     this.ops.clear();
-    return { type: 'db', id: newId(), ts: new Date(now).toISOString(), windowSec, system: this.system, connection: { ...this.connection }, operations };
+    return {
+      type: 'db',
+      id: newId(),
+      ts: new Date(now).toISOString(),
+      windowSec,
+      system: this.system,
+      connection: { ...this.connection },
+      operations,
+    };
   }
 }
 
@@ -144,11 +180,15 @@ export class CacheAggregator {
 }
 
 export class QueueAggregator {
-  private jobs = new Map<string, { rec: LatencyRecorder; completed: number; failed: number; retried: number }>();
+  private jobs = new Map<
+    string,
+    { rec: LatencyRecorder; completed: number; failed: number; retried: number }
+  >();
   private snapshots = new Map<string, QueueSnapshot>();
   private windowStart = Date.now();
 
   job(queue: string, durationMs: number, outcome: 'completed' | 'failed', attemptsMade = 1) {
+    if (this.jobs.size >= 99 && !this.jobs.has(queue)) queue = OTHER;
     let j = this.jobs.get(queue);
     if (!j) {
       j = { rec: new LatencyRecorder(), completed: 0, failed: 0, retried: 0 };
@@ -161,7 +201,9 @@ export class QueueAggregator {
   }
 
   snapshot(s: QueueSnapshot) {
+    if (this.snapshots.size >= 100 && !this.snapshots.has(s.name)) return false;
     this.snapshots.set(s.name, s);
+    return true;
   }
 
   drain(): QueueEvent | null {
@@ -176,7 +218,14 @@ export class QueueAggregator {
       failed: j.failed,
       retried: j.retried,
     }));
-    const ev: QueueEvent = { type: 'queue', id: newId(), ts: new Date(now).toISOString(), windowSec, queues: [...this.snapshots.values()], jobs };
+    const ev: QueueEvent = {
+      type: 'queue',
+      id: newId(),
+      ts: new Date(now).toISOString(),
+      windowSec,
+      queues: [...this.snapshots.values()],
+      jobs,
+    };
     this.jobs.clear();
     this.snapshots.clear();
     return ev;

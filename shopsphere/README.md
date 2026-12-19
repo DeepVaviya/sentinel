@@ -149,13 +149,13 @@ No password is hard-coded anywhere. Re-running the seed leaves existing data alo
 
 ## How checkout stays correct
 
-The browser sends only product IDs, quantities, an address ID and a payment choice. **Prices and totals are always computed on the server** from the product service's current data.
+The browser also echoes the displayed price snapshot for comparison on each checkout and retry. **Prices and totals are always computed on the server** from the product service's current data.
 
 1. **Idempotency.** `POST /api/orders/checkout` requires an `Idempotency-Key` header. The storefront creates one key per checkout, so a double click or network retry gets the same order back (`replayed: true`). A unique index on `(userId, idempotencyKey)` backs this up under concurrency.
 2. **Reservation.** The order service asks the product service to reserve stock. Each line is a conditional atomic update (`stock >= qty`), so concurrent shoppers can never oversell. A reservation is all-or-nothing and idempotent on its ID, so retries never deduct twice.
 3. **Payment.** The simulated gateway returns the outcome the shopper chose: success, decline or timeout.
    - Success commits the reservation (`reserved` → `sold`).
-   - A decline or timeout leaves the order `PAYMENT_FAILED`, with the stock held for 15 minutes so the shopper can retry.
+   - A decline or timeout leaves the order `PAYMENT_FAILED`, with stock released and cart lines intact. A retry checks current prices and reserves again.
 4. **Compensation.** If a step fails halfway (a service is down, or the payment result is lost), the order records a `pendingCompensation`. Reconciliation then voids or refunds the payment and releases the stock.
 5. **Lifecycle.** Every status change goes through one transition table:
 
@@ -286,3 +286,13 @@ npm run monitor:verify
 Resilience: if Sentinel is down or slow, the SDK's buffer is bounded (5000 events per process). Extra events are dropped and counted, and requests are never delayed by sending.
 
 Full reference: [../docs/live-monitoring.md](../docs/live-monitoring.md).
+
+### Storefront and administration
+
+Administrators land on the dashboard. The storefront is read-only for them, with review removal available on product pages. Use **Categories** to create, edit, archive or restore, and **Products** to assign a category. Archived categories leave navigation, filters and new assignments. Existing products remain sellable. Move all products before renaming an in-use slug. Category images use the existing images.unsplash.com content policy.
+
+Reviews require delivery and captured or collected payment for the exact item on a customer checkout. Seed history and demo stars do not qualify. Verified ratings alone drive review summaries and sorting. See [API](docs/api.md) and [run results](../docs/stabilization.md).
+
+## Phase 4 observability
+
+Use [the manual guide](../docs/observability/MANUAL_TESTING.md) at the repository root. Seven Node processes share one bootstrap. A matching local project binding enables OTLP. Missing optional packages leave checkout and SDK collection available.

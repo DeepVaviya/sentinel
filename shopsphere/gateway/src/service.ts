@@ -1,3 +1,4 @@
+import { observer } from '@shopsphere/shared/server';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -5,12 +6,7 @@ import { parseCookie, stringifySetCookie, type SetCookie } from 'cookie';
 import express, { type Request, type RequestHandler, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
-import {
-  SERVICE_NAMES,
-  SHOP_VERSION,
-  type ApiErrorBody,
-  type PublicUser,
-} from '@shopsphere/shared';
+import { SERVICE_NAMES, SHOP_VERSION, type ApiErrorBody, type PublicUser } from '@shopsphere/shared';
 import {
   classifyError,
   createLogger,
@@ -45,7 +41,14 @@ function errorBody(res: Response, code: string, message: string): ApiErrorBody {
 
 export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}) {
   const name = SERVICE_NAMES.gateway;
-  const logger = opts.logger ?? createLogger({ service: name, version: SHOP_VERSION, level: config.log.level, pretty: config.log.pretty });
+  const logger =
+    opts.logger ??
+    createLogger({
+      service: name,
+      version: SHOP_VERSION,
+      level: config.log.level,
+      pretty: config.log.pretty,
+    });
   const metrics = new Metrics(name, SHOP_VERSION);
   // Phase 3: Sentinel live monitoring (null when disabled). Must exist before the app is built.
   metrics.sentinel = createMonitoring(config, name, logger);
@@ -55,17 +58,49 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
   if (!csrfSecret) {
     if (config.isProduction) throw new Error('SHOP_CSRF_SECRET is required in production');
     csrfSecret = randomBytes(32).toString('base64url');
-    logger.warn('SHOP_CSRF_SECRET is not set: using a random secret for this process (pages re-fetch their CSRF token).');
+    logger.warn(
+      'SHOP_CSRF_SECRET is not set: using a random secret for this process (pages re-fetch their CSRF token).',
+    );
   }
   const csrf = createCsrf(csrfSecret);
 
   const clients = Object.fromEntries(
-    TARGETS.map((t) => [t, new ServiceClient({ target: t, baseUrl: config.urls[t], internalToken, metrics, logger, timeoutMs: 15_000 })]),
+    TARGETS.map((t) => [
+      t,
+      new ServiceClient({
+        target: t,
+        baseUrl: config.urls[t],
+        internalToken,
+        metrics,
+        logger,
+        timeoutMs: 15_000,
+      }),
+    ]),
   ) as Record<Target, ServiceClient>;
 
+  // The gateway has no direct DB/cache handles. Check the order service's shared dependencies.
+  const monitoring = metrics.sentinel;
+  const probe = monitoring
+    ? setInterval(async () => {
+        try {
+          const r = await clients.order.raw('GET', '/ready', { timeoutMs: 2200 });
+          const checks = (r.body as { checks?: Record<string, { ok: boolean }> })?.checks;
+          if (!checks?.mongodb || !checks.redis) throw new Error('No dependency evidence');
+          monitoring.setDbConnection(checks.mongodb.ok ? 'connected' : 'disconnected');
+          monitoring.setCacheConnection(checks.redis.ok ? 'connected' : 'disconnected');
+        } catch {
+          monitoring.setDbConnection('unknown');
+          monitoring.setCacheConnection('unknown');
+        }
+      }, 15000)
+    : undefined;
+  probe?.unref();
   const cookieBase = { path: '/', sameSite: 'lax' as const, secure: config.cookieSecure };
   const setSessionCookie = (res: Response, token: string, expiresAt: string) =>
-    res.append('Set-Cookie', serialize(SESSION_COOKIE, token, { ...cookieBase, httpOnly: true, expires: new Date(expiresAt) }));
+    res.append(
+      'Set-Cookie',
+      serialize(SESSION_COOKIE, token, { ...cookieBase, httpOnly: true, expires: new Date(expiresAt) }),
+    );
   const clearSessionCookie = (res: Response) =>
     res.append('Set-Cookie', serialize(SESSION_COOKIE, '', { ...cookieBase, httpOnly: true, maxAge: 0 }));
 
@@ -88,7 +123,10 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
     if (req.method === 'OPTIONS') {
       if (!allowed) return res.status(403).json(errorBody(res, 'ORIGIN_NOT_ALLOWED', 'Origin not allowed'));
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE');
-      res.setHeader('Access-Control-Allow-Headers', 'content-type,x-csrf-token,idempotency-key,x-correlation-id');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'content-type,x-csrf-token,idempotency-key,x-correlation-id',
+      );
       res.setHeader('Access-Control-Max-Age', '600');
       return res.status(204).end();
     }
@@ -101,7 +139,15 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
   const csrfCheck: RequestHandler = (req, _res, next) => {
     if (!UNSAFE.has(req.method)) return next();
     const ok = csrf.matches(cookies(req)[CSRF_COOKIE], req.get('x-csrf-token'));
-    next(ok ? undefined : new HttpError(403, 'CSRF_INVALID', 'Your session security token is missing or expired. Refresh and try again.'));
+    next(
+      ok
+        ? undefined
+        : new HttpError(
+            403,
+            'CSRF_INVALID',
+            'Your session security token is missing or expired. Refresh and try again.',
+          ),
+    );
   };
 
   /** Resolves the session cookie to a user through the auth service. */
@@ -109,8 +155,17 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
     const token = cookies(req)[SESSION_COOKIE];
     if (!token) return next();
     try {
-      const out = await clients.auth.post<{ user: PublicUser; sessionId: string }>('/internal/sessions/verify', { token });
-      const user: AuthUser = { id: out.user.id, role: out.user.role, email: out.user.email, name: out.user.name, sessionId: out.sessionId };
+      const out = await clients.auth.post<{ user: PublicUser; sessionId: string }>(
+        '/internal/sessions/verify',
+        { token },
+      );
+      const user: AuthUser = {
+        id: out.user.id,
+        role: out.user.role,
+        email: out.user.email,
+        name: out.user.name,
+        sessionId: out.sessionId,
+      };
       req.user = user;
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) clearSessionCookie(res);
@@ -126,7 +181,9 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
     legacyHeaders: false,
     handler: (_req, res) => {
       res.locals.errorClass = 'rate_limited';
-      res.status(429).json(errorBody(res, 'RATE_LIMITED', 'Too many attempts. Wait a few minutes and try again.'));
+      res
+        .status(429)
+        .json(errorBody(res, 'RATE_LIMITED', 'Too many attempts. Wait a few minutes and try again.'));
     },
   });
   const apiLimiter = rateLimit({
@@ -167,9 +224,15 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
       const entries = await Promise.all(
         TARGETS.map(async (t) => {
           const check = await timedCheck(async () => {
-            const r = await clients[t].raw('GET', '/ready', { timeoutMs: 1500 });
-            if (r.status !== 200) throw new Error(`${t} not ready (HTTP ${r.status})`);
-          }, 2000);
+            const r = await clients[t].raw('GET', '/ready', { timeoutMs: 2200 });
+            const failed = Object.entries(
+              (r.body as { checks?: Record<string, { ok: boolean; detail?: string }> })?.checks ?? {},
+            )
+              .filter(([, c]) => !c.ok || c.detail?.startsWith('degraded'))
+              .map(([dep, c]) => dep + ': ' + (c.detail ?? 'unavailable'));
+            if (r.status !== 200 || failed.length)
+              throw new Error(failed.join(', ') || t + ' not ready (HTTP ' + r.status + ')');
+          }, 2400);
           return [t, check] as const;
         }),
       );
@@ -197,19 +260,29 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
         let token = cookies(req)[CSRF_COOKIE];
         if (!csrf.isValid(token)) {
           token = csrf.issue();
-          res.append('Set-Cookie', serialize(CSRF_COOKIE, token, { ...cookieBase, httpOnly: false, maxAge: 7 * 86400 }));
+          res.append(
+            'Set-Cookie',
+            serialize(CSRF_COOKIE, token, { ...cookieBase, httpOnly: false, maxAge: 7 * 86400 }),
+          );
         }
         res.json({ csrfToken: token });
       });
 
       app.get('/api/auth/session', (req, res) => {
         if (res.locals.authUnavailable) throw res.locals.authUnavailable;
-        res.json({ user: req.user ? { id: req.user.id, name: req.user.name, email: req.user.email, role: req.user.role } : null });
+        res.json({
+          user: req.user
+            ? { id: req.user.id, name: req.user.name, email: req.user.email, role: req.user.role }
+            : null,
+        });
       });
 
       for (const action of ['register', 'login'] as const) {
         app.post(`/api/auth/${action}`, authLimiter, async (req, res) => {
-          const r = await clients.auth.raw('POST', `/auth/${action}`, { body: req.body ?? {}, headers: clientHeaders(req) });
+          const r = await clients.auth.raw('POST', `/auth/${action}`, {
+            body: req.body ?? {},
+            headers: clientHeaders(req),
+          });
           if (r.status < 300) {
             const body = r.body as { user: PublicUser; session: { token: string; expiresAt: string } };
             setSessionCookie(res, body.session.token, body.session.expiresAt);
@@ -223,7 +296,9 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
       app.post('/api/auth/logout', async (req, res) => {
         const token = cookies(req)[SESSION_COOKIE];
         if (token) {
-          await clients.auth.post('/auth/logout', { token }).catch((err: Error) => logger.warn({ err: err.message }, 'Logout call failed'));
+          await clients.auth
+            .post('/auth/logout', { token })
+            .catch((err: Error) => logger.warn({ err: err.message }, 'Logout call failed'));
         }
         clearSessionCookie(res);
         res.status(204).end();
@@ -237,7 +312,10 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
         res.locals.routeLabel = `${rule.prefix}/*`;
         if (rule.access !== 'public') {
           if (!req.user) throw res.locals.authUnavailable ?? unauthorized();
-          if (rule.access === 'admin' && req.user.role !== 'admin') throw forbidden('Administrator access required');
+          if (rule.access === 'customer' && req.user.role !== 'customer')
+            throw forbidden('Customer access required');
+          if (rule.access === 'admin' && req.user.role !== 'admin')
+            throw forbidden('Administrator access required');
         }
         const upstreamPath = req.originalUrl.replace(/^\/api/, '');
         const r = await clients[rule.target].raw(req.method, upstreamPath, {
@@ -267,7 +345,9 @@ export function createGateway(config: ShopConfig, opts: { logger?: Logger } = {}
     metrics,
     start: async () => undefined,
     stop: async () => {
+      clearInterval(probe);
       await metrics.sentinel?.shutdown();
+      await observer.close();
       metrics.stop();
     },
   };

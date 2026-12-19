@@ -1,3 +1,4 @@
+import { observer, traceFields } from './observability.js';
 import { timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
@@ -19,7 +20,6 @@ export interface AuthUser {
 }
 
 declare global {
-   
   namespace Express {
     interface Request {
       user?: AuthUser;
@@ -68,7 +68,22 @@ export function requestContext(): RequestHandler {
     res.locals.ctx = ctx;
     res.setHeader('X-Request-Id', ctx.requestId);
     res.setHeader('X-Correlation-Id', ctx.correlationId);
-    runWithContext(ctx, () => next());
+    const span = PROBES.has(req.path)
+      ? undefined
+      : observer.span(
+          req.method,
+          1,
+          { 'sentinel.correlation_id': ctx.correlationId },
+          req.get('traceparent') ?? '',
+        );
+    if (!span) return runWithContext(ctx, () => next());
+    observer.requests(1);
+    res.locals.otel = span;
+    res.once('close', () => {
+      observer.requests(-1);
+      span.finish(!res.writableFinished || res.statusCode >= 500);
+    });
+    span.run(() => runWithContext(ctx, () => next()));
   };
 }
 
@@ -84,11 +99,33 @@ export function accessLog(logger: Logger, metrics: Metrics): RequestHandler {
         : ((res.locals.routeLabel as string | undefined) ?? 'unmatched');
       const status = res.statusCode;
       const errorClass = res.locals.errorClass as string | undefined;
+      const span = res.locals.otel;
+      if (span) {
+        span.finish(status >= 500, req.method + ' ' + route, {
+          'http.route': route,
+          'http.response.status_code': status,
+          ...(errorClass ? { 'error.type': errorClass } : {}),
+        });
+        if (status < 500)
+          try {
+            span.run(() =>
+              runWithContext(ctx, () =>
+                metrics.sentinel?.log(status >= 400 ? 'warn' : 'info', req.method + ' ' + route, {
+                  status,
+                  durationMs,
+                }),
+              ),
+            );
+          } catch {
+            /* best effort */
+          }
+      }
       metrics.inc('http_requests_total', { method: req.method, route, status });
-      metrics.observe('http_request_duration_ms', { method: req.method, route }, durationMs);
+      metrics.observe('http_request_duration_ms', { method: req.method, route }, durationMs, status);
       if (errorClass) metrics.inc('http_errors_total', { route, errorClass });
       const entry = {
         event: 'http_request',
+        ...traceFields(span?.header),
         requestId: ctx.requestId,
         correlationId: ctx.correlationId,
         parentRequestId: ctx.parentRequestId,
@@ -105,7 +142,8 @@ export function accessLog(logger: Logger, metrics: Metrics): RequestHandler {
         cache: ctx.cache,
         deps: { calls: ctx.deps.calls, ms: round1(ctx.deps.ms) },
       };
-      const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : PROBES.has(req.path) ? 'debug' : 'info';
+      const level =
+        status >= 500 ? 'error' : status >= 400 ? 'warn' : PROBES.has(req.path) ? 'debug' : 'info';
       logger[level](entry, `${req.method} ${req.path} ${status} ${durationMs}ms`);
     });
     next();
@@ -156,6 +194,10 @@ export const requireUser: RequestHandler = (req, _res, next) => {
   next(req.user ? undefined : unauthorized());
 };
 
+export const requireCustomer: RequestHandler = (req, _res, next) => {
+  if (!req.user) return next(unauthorized());
+  next(req.user.role === 'customer' ? undefined : forbidden('Customer access required'));
+};
 export const requireAdmin: RequestHandler = (req, _res, next) => {
   if (!req.user) return next(unauthorized());
   next(req.user.role === 'admin' ? undefined : forbidden('Administrator access required'));
@@ -184,19 +226,26 @@ function isDatabaseUnavailable(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   return (
     /^Mongo(ServerSelection|Network|NotConnected|Topology)/.test(err.name) ||
-    /before initial connection|buffering timed out|Client must be connected|connection .* closed/i.test(err.message)
+    /before initial connection|buffering timed out|Client must be connected|connection .* closed/i.test(
+      err.message,
+    )
   );
 }
 
 export function toHttpError(err: unknown): HttpError {
   if (err instanceof HttpError) return err;
-  if (err instanceof ZodError) return new HttpError(400, 'VALIDATION_ERROR', 'Some fields are invalid', err.issues);
+  if (err instanceof ZodError)
+    return new HttpError(400, 'VALIDATION_ERROR', 'Some fields are invalid', err.issues);
   if (err instanceof mongoose.Error.CastError) return new HttpError(400, 'BAD_REQUEST', 'Invalid identifier');
-  if (err instanceof mongoose.Error.ValidationError) return new HttpError(400, 'VALIDATION_ERROR', err.message);
+  if (err instanceof mongoose.Error.ValidationError)
+    return new HttpError(400, 'VALIDATION_ERROR', err.message);
   const e = err as { code?: number; type?: string };
-  if (e?.code === 11000) return new HttpError(409, 'CONFLICT', 'A record with the same unique value already exists');
-  if (e?.type === 'entity.parse.failed') return new HttpError(400, 'INVALID_JSON', 'Request body is not valid JSON');
-  if (e?.type === 'entity.too.large') return new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large');
+  if (e?.code === 11000)
+    return new HttpError(409, 'CONFLICT', 'A record with the same unique value already exists');
+  if (e?.type === 'entity.parse.failed')
+    return new HttpError(400, 'INVALID_JSON', 'Request body is not valid JSON');
+  if (e?.type === 'entity.too.large')
+    return new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large');
   if (isDatabaseUnavailable(err))
     return new HttpError(503, 'DATABASE_UNAVAILABLE', 'The database is unavailable. Try again shortly.');
   return new HttpError(500, 'INTERNAL_ERROR', 'Something went wrong. Try again or check the service logs.');
@@ -211,7 +260,13 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
     res.locals.errorCode = httpErr.code;
     if (httpErr.status >= 500) {
       logger.error(
-        { err, errorClass, requestId: ctx?.requestId, correlationId: ctx?.correlationId, source: httpErr.source },
+        {
+          err,
+          errorClass,
+          requestId: ctx?.requestId,
+          correlationId: ctx?.correlationId,
+          source: httpErr.source,
+        },
         `${req.method} ${req.path} failed: ${httpErr.code}`,
       );
     }
@@ -280,7 +335,9 @@ export function createServiceApp(opts: ServiceAppOptions): Express {
   opts.routes(app);
   opts.afterRoutes?.(app);
 
-  app.use((req, _res, next) => next(new HttpError(404, 'NOT_FOUND', `Route ${req.method} ${req.path} not found`)));
+  app.use((req, _res, next) =>
+    next(new HttpError(404, 'NOT_FOUND', `Route ${req.method} ${req.path} not found`)),
+  );
   app.use(errorHandler(opts.logger));
   return app;
 }
@@ -291,7 +348,9 @@ export async function timedCheck(fn: () => Promise<unknown>, timeoutMs = 2000): 
   try {
     await Promise.race([
       fn(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs).unref()),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs).unref(),
+      ),
     ]);
     return { ok: true, latencyMs: round1(performance.now() - start) };
   } catch (err) {

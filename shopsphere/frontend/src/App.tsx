@@ -18,6 +18,7 @@ const AccountPage = lazy(() => import('@/pages/account'));
 const NotFoundPage = lazy(() => import('@/pages/not-found'));
 const AdminLayout = lazy(() => import('@/pages/admin/layout'));
 const AdminOverview = lazy(() => import('@/pages/admin/overview'));
+const AdminCategories = lazy(() => import('@/pages/admin/categories'));
 const AdminProducts = lazy(() => import('@/pages/admin/products'));
 const AdminInventory = lazy(() => import('@/pages/admin/inventory'));
 const AdminOrders = lazy(() => import('@/pages/admin/orders'));
@@ -53,6 +54,7 @@ const router = createBrowserRouter([
         element: <RequireAuth admin>{page(<AdminLayout />)}</RequireAuth>,
         children: [
           { index: true, element: page(<AdminOverview />) },
+          { path: 'categories', element: page(<AdminCategories />) },
           { path: 'products', element: page(<AdminProducts />) },
           { path: 'inventory', element: page(<AdminInventory />) },
           { path: 'orders', element: page(<AdminOrders />) },

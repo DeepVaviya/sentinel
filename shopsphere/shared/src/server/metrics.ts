@@ -1,3 +1,4 @@
+import { observer } from './observability.js';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import type { SentinelClient } from '@sentinel-ai/sdk';
 import { round1 } from './context.js';
@@ -26,7 +27,8 @@ class Summary {
 
   quantiles() {
     const sorted = [...this.samples].sort((a, b) => a - b);
-    const q = (p: number) => (sorted.length ? (sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0) : 0);
+    const q = (p: number) =>
+      sorted.length ? (sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0) : 0;
     return { p50: round1(q(0.5)), p95: round1(q(0.95)), p99: round1(q(0.99)) };
   }
 }
@@ -61,13 +63,15 @@ export class Metrics {
 
   inc(name: string, labels: Labels = {}, by = 1) {
     const k = keyOf(name, labels);
+    observer.metric('count', name, labels, by);
     const c = this.counters.get(k);
     if (c) c.value += by;
     else this.counters.set(k, { name, labels, value: by });
   }
 
-  observe(name: string, labels: Labels, value: number) {
+  observe(name: string, labels: Labels, value: number, status?: number) {
     const k = keyOf(name, labels);
+    if (observer.enabled) observer.metric('duration', name, status ? { ...labels, status } : labels, value);
     let entry = this.summaries.get(k);
     if (!entry) {
       entry = { name, labels, s: new Summary() };
@@ -77,6 +81,7 @@ export class Metrics {
   }
 
   setGauge(name: string, labels: Labels, value: number) {
+    observer.metric('gauge', name, labels, value);
     this.gauges.set(keyOf(name, labels), { name, labels, value, updatedAt: new Date().toISOString() });
   }
 
