@@ -43,9 +43,11 @@ function useRealtime(enabled: boolean) {
       navigate('/login', { replace: true });
     });
     // After a reconnect, refetch REST data so the UI catches up with anything missed.
-    socketManager.onReconnect(
-      () => void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'session' }),
-    );
+    socketManager.onReconnect(() => {
+      void qc.invalidateQueries({
+        predicate: (q) => q.queryKey[0] !== 'session' || q.state.status === 'error',
+      });
+    });
     onUnauthorized(() => qc.setQueryData(queryKeys.session, null));
 
     const refresh = () => {

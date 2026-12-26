@@ -41,7 +41,13 @@ All paths use authenticated GET under `/api/v1/observability`. Supply `projectId
 | /logs | Sanitized events, 40 per page |
 | /incidents/:id | Saved evidence |
 
-Use window 5m, 15m, 1h, 6h or 24h. Service uses the registered ShopSphere name. Trace and log searches support correlation, traceId, page starting at zero and until in epoch milliseconds. Traces support operation, min in ms and sort recent, slow or failed. Logs support text and level. Reliability accepts percentage goals goal, latencyGoal and checkoutGoal, plus threshold in seconds at a configured histogram boundary. Prometheus calculations use the current window. Reads time out after 3.5s per call and reject bodies above 4 MB. Small successful reads cache for four seconds. A failed dependency produces a warning or a scoped error.
+Use window 5m, 15m, 1h, 6h or 24h. Service uses the registered ShopSphere name. Trace and log searches support correlation, traceId, page starting at zero and until in epoch milliseconds. Traces support operation, min in ms and sort recent, slow or failed. Logs support text and level. Reliability accepts percentage goals goal, latencyGoal and checkoutGoal, plus threshold in seconds at a configured histogram boundary. Prometheus calculations share one evaluation timestamp per response, including historical windows ending at `until`. Live infrastructure probes bypass the response cache. The Collector probe takes precedence over historical OTLP samples when it fails. Reads time out after 3.5s per call and reject bodies above 4 MB. Small successful reads cache for four seconds. A failed dependency produces a warning or a scoped error.
+
+### Recovery and trace context
+
+The SDK and OpenTelemetry use separate delivery paths. Jaeger can retain a trace even when an SDK log or journey was lost. The SDK keeps the oldest retryable batch inside its existing in-memory queue, reuses the batch ID across flushes and preserves original event timestamps. See the [SDK delivery limits](../../packages/monitoring-sdk/README.md). Restarting a monitored process discards its in-memory queue.
+
+Performance findings are scoped to the selected service before ranking. Opening a trace shows its full cross-service context. Focus on Checkout uses the enclosing request span to exclude later jobs from the displayed timeline. Show full trace restores all recorded spans.
 
 ## References
 

@@ -135,11 +135,12 @@ export function dependencies(traces: ObservedTrace[]) {
   }
   return [...edges.values()];
 }
-export function analyze(traces: ObservedTrace[]) {
+export function analyze(traces: ObservedTrace[], service?: string) {
   const hints: Finding[] = [];
   for (const t of traces) {
     const groups = new Map<string, ObservedSpan[]>();
     for (const s of t.spans) {
+      if (service && s.service !== service) continue;
       const db = s.attributes['db.system.name'] === 'mongodb',
         limit = db ? 100 : 500;
       const kind = db

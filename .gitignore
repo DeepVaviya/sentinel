@@ -13,3 +13,6 @@ test-results/
 
 # ShopSphere
 shopsphere/.demo-credentials
+
+# Local experiment measurements and incomplete runs
+ml/datasets/v1/

@@ -118,6 +118,7 @@ export async function withRetry<T>(
       if (e.permanent || attempt >= opts.maxRetries || opts.isStopped?.()) throw e;
       opts.onRetry?.(attempt + 1, e);
       await sleep(backoffMs(attempt, opts.baseMs ?? 1000));
+      if (opts.isStopped?.()) throw e;
     }
   }
 }

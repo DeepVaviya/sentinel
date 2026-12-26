@@ -4,7 +4,7 @@ import { queries } from './metrics.js';
 const origins = { prometheus: 9090, jaeger: 16686, grafana: 3001, collector: 13133 };
 const cache = new Map<string, { until: number; text: string }>();
 const pending = new Map<string, Promise<string>>();
-async function download(url: string) {
+async function download(url: string, cacheable: boolean) {
   const result = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(3500) });
   if (!result.ok || !result.body) {
     await result.body?.cancel();
@@ -23,19 +23,19 @@ async function download(url: string) {
     parts.push(value);
   }
   const text = Buffer.concat(parts).toString();
-  if (size < 128000) {
+  if (cacheable && size < 128000) {
     if (cache.size >= 100) cache.delete(cache.keys().next().value!);
     cache.set(url, { until: Date.now() + 4000, text });
   }
   return text;
 }
-export function readLocal(target: keyof typeof origins, path: string) {
+export function readLocal(target: keyof typeof origins, path: string, cacheable = true) {
   const url = 'http://127.0.0.1:' + origins[target] + path;
   const hit = cache.get(url);
-  if (hit && hit.until > Date.now()) return Promise.resolve(hit.text);
+  if (cacheable && hit && hit.until > Date.now()) return Promise.resolve(hit.text);
   if (pending.has(url)) return pending.get(url)!;
   if (pending.size >= 48) return Promise.reject(Error('Busy'));
-  const task = download(url).finally(() => pending.delete(url));
+  const task = download(url, cacheable).finally(() => pending.delete(url));
   pending.set(url, task);
   return task;
 }
@@ -46,7 +46,9 @@ const vector = z.object({
     result: z.array(z.object({ value: z.tuple([z.number(), z.string()]) })).max(1),
   }),
 });
-export async function metrics(window: string, service: string, threshold: number) {
+export async function metrics(window: string, service: string, threshold: number, until = Date.now()) {
+  // All numerators, denominators and comparisons use the exact same evaluation instant.
+  const time = String(until / 1000);
   const entries = Object.entries(queries(window, service, threshold));
   const values: Record<string, number | null> = {};
   let failed = 0;
@@ -54,7 +56,7 @@ export async function metrics(window: string, service: string, threshold: number
     entries.map(async ([key, query]) => {
       try {
         const v = vector.parse(
-          JSON.parse(await readLocal('prometheus', '/api/v1/query?' + new URLSearchParams({ query }))),
+          JSON.parse(await readLocal('prometheus', '/api/v1/query?' + new URLSearchParams({ query, time }))),
         ).data.result[0]?.value[1];
         values[key] = Number.isFinite(Number(v)) ? Number(v) : null;
       } catch {

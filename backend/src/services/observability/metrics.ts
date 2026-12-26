@@ -70,13 +70,20 @@ export function budget(
   total: number | null | undefined,
   good: number | null | undefined,
 ): Budget | { indicator: string; goal: number; total: null } {
+  // Only absorb summation roundoff. Never hide a mismatched sample or a missing series.
+  if (total != null && total > 0 && good != null && Number.isFinite(total) && Number.isFinite(good)) {
+    const tolerance = 64 * Number.EPSILON * total;
+    if (good > total && good - total <= tolerance) good = total;
+    if (good < 0 && -good <= tolerance) good = 0;
+  }
   if (
     !total ||
     total < 0 ||
     good == null ||
     !Number.isFinite(total + good) ||
     good < 0 ||
-    good > total + 1e-6 ||
+    good > total ||
+    !Number.isFinite(goal) ||
     goal <= 0 ||
     goal >= 100
   )
@@ -93,7 +100,7 @@ export function budget(
     consumed: bad,
     remaining: allowed - bad,
     burn: bad / allowed,
-    compliance: (100 * good) / total,
+    compliance: (good / total) * 100,
   };
 }
 export function metricHints(m: Record<string, number | null>, service: string) {
@@ -121,4 +128,22 @@ export function metricHints(m: Record<string, number | null>, service: string) {
       });
   }
   return out;
+}
+
+export function deliveryHealth(connected: boolean, signals: Record<string, number | null>, now = Date.now()) {
+  const age = signals.lastSample == null ? null : Math.max(0, now / 1000 - signals.lastSample);
+  const evidence =
+    age == null ? 'No process sample available.' : 'Last process sample ' + Math.round(age) + 's ago.';
+  const failure = ['queueDrops', 'refused', 'exportFailures'].some((key) => (signals[key] ?? 0) > 0);
+  const history = failure ? ' Export failures, refusals or queue loss in the last five minutes.' : '';
+  if (!connected)
+    return { status: 'OFFLINE', detail: 'Collector probe failed. ' + evidence + history } as const;
+  if (failure)
+    return { status: 'DEGRADED', detail: 'Collector reachable.' + history + ' ' + evidence } as const;
+  if (age == null || age > 100)
+    return { status: 'UNKNOWN', detail: 'Collector reachable. ' + evidence } as const;
+  return {
+    status: 'HEALTHY',
+    detail: 'Collector reachable. ' + evidence + ' Trace coverage is separate.',
+  } as const;
 }

@@ -119,6 +119,8 @@ Open **http://localhost:5174**. Press Ctrl+C once to stop every process.
 
 To run Sentinel and ShopSphere together: `npm run db:up` (Sentinel MongoDB on 27018), then `npm run dev:all`. The launcher checks that all ten ports are free first.
 
+From inside `shopsphere`, run `npm run dev` to start the same ShopSphere processes. Use a separate terminal at the repository root for Sentinel's `npm run dev`. Install dependencies only at the repository root.
+
 Optional configuration: copy `shopsphere/.env.example` to `shopsphere/.env`. ShopSphere never reads Sentinel's root `.env`. Without a `.env`, `shop:dev` generates a random internal service token and CSRF secret for each run.
 
 ## Demo accounts

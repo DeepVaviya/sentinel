@@ -185,3 +185,7 @@ See README › Current limitations: simulated data only, derived error rate, syn
 ## 14. Phase 4 observability
 
 See [architecture](docs/observability/ARCHITECTURE.md) and [Windows verification](docs/observability/MANUAL_TESTING.md). The stack binds once to the existing SDK project. Keep the isolated Node adapter under infrastructure/observability/node separate from the root workspace. Load bootstrap before the service factory. Rebuild the SDK for changes to the optional Redis observer and trace references. Live reads are scoped by organization and project. The graph counts only sampled inter-service or database spans. Prometheus supplies reliability and Grafana metrics. SDK live rules remain the only source of incidents. No new ML labels, diagnosis, recovery or 3D work is included. The 5% overhead target remains open.
+
+## 15. Phase 5 controlled experiments
+
+The [experiment runner](ml/datasets/README.md) creates a private, loopback ShopSphere product service and drives anonymous catalog reads. Experiment switches are injected only in that instance. There are no fault endpoints on the regular services. The dataset is separate from SDK ingestion, OpenTelemetry, simulation and the model artifact. Run IDs group all windows in one split. The thresholds and current logistic model are frozen before scoring. Phase 4 live regression, measured ShopSphere validation and the SDK 5% benchmark remain open.

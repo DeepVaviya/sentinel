@@ -47,6 +47,8 @@ export class SentinelClient {
   private readonly transport: HttpTransport | null;
   private system: SystemCollector | null = null;
   private queue: TelemetryEvent[] = [];
+  // The unacknowledged prefix stays inside queue, including during backoff.
+  private pending: { id: string; count: number; since: number } | null = null;
   private timers: NodeJS.Timeout[] = [];
   private inFlight: Promise<void> | null = null;
   private stopped = false;
@@ -84,7 +86,7 @@ export class SentinelClient {
     return {
       capacity: this.config.maxQueueSize,
       overflow: this.overflow,
-      retrying: this.retrying,
+      retrying: this.retrying || !!this.pending,
       lastDelivery: this.lastDelivery,
       lastDrop: this.lastDrop,
       lastCause: this.lastCause,
@@ -441,7 +443,8 @@ export class SentinelClient {
 
   /**
    * Sends buffered telemetry. One batch request is in flight at a time; a batch keeps its batchId across
-   * retries so the server can de-duplicate. After maxRetries the batch is dropped and counted.
+   * retries so the server can de-duplicate. A transient outage defers the same prefix to a later
+   * flush. No timer, unbounded backlog or disk writes are added to the request path.
    */
   flush(opts: { retries?: number } = {}): Promise<void> {
     if (!this.config.enabled || this.stopped) return Promise.resolve();
@@ -454,6 +457,8 @@ export class SentinelClient {
     }
     if (!this.queue.length || this.state === 'unauthorized') {
       if (this.state === 'unauthorized' && this.queue.length) {
+        this.pending = null;
+        this.retrying = false;
         this.drop(this.queue.length, 'key rejected');
         this.queue = [];
       }
@@ -466,18 +471,42 @@ export class SentinelClient {
         // next interval (otherwise a busy service would send tiny batches back to back).
         let remaining = this.queue.length;
         while (remaining > 0 && this.queue.length && this.state !== 'unauthorized') {
-          const events = this.queue.splice(0, Math.min(this.config.maxBatchSize, remaining));
-          remaining -= events.length;
+          const deferred = this.pending;
+          const prefix = deferred ?? {
+            id: newId(),
+            count: Math.min(this.config.maxBatchSize, remaining),
+            since: Date.now(),
+          };
+          const events = this.queue.slice(0, prefix.count);
+          remaining -= prefix.count;
+          if (deferred) this.counters.retries++;
           const batch: TelemetryBatch = {
             schemaVersion: 1,
-            batchId: newId(),
+            batchId: prefix.id,
             sentAt: nowIso(),
-            sdk: { name: SDK_NAME, version: SDK_VERSION, counters: this.sdkCounters() },
+            sdk: {
+              name: SDK_NAME,
+              version: SDK_VERSION,
+              counters: {
+                ...this.sdkCounters(),
+                buffered: this.queue.length - prefix.count,
+                retrying: false,
+              },
+            },
             service: this.service,
             events,
           };
           try {
-            const result = await this.send<{ data?: { rejected?: number } }>('/batch', batch, retries);
+            // Once immediate retries are exhausted, probe once per flush instead of
+            // starting another long backoff chain. Keep newer events behind this batch.
+            const result = await this.send<{ data?: { rejected?: number } }>(
+              '/batch',
+              batch,
+              deferred ? 0 : retries,
+            );
+            if (this.stopped) break;
+            this.queue.splice(0, prefix.count);
+            this.pending = null;
             this.retrying = false;
             this.lastDelivery = nowIso();
             const rejected = Math.min(events.length, Math.max(0, Number(result?.data?.rejected) || 0));
@@ -487,11 +516,27 @@ export class SentinelClient {
             this.registered = true;
             this.onSuccess();
           } catch (err) {
-            this.counters.failedBatches++;
+            if (this.stopped) break;
+            if (!deferred) this.counters.failedBatches++;
             this.retrying = false;
-            this.drop(events.length, 'delivery failed');
             this.onFailure(err as TransportError);
-            this.diag('Telemetry batch dropped', err);
+            // A separate age limit prevents a bad head batch from blocking the queue forever.
+            const expired = Date.now() - prefix.since >= 15 * 60_000;
+            if (
+              err instanceof TransportError &&
+              !err.permanent &&
+              !expired &&
+              !this.stopping &&
+              retries > 0
+            ) {
+              this.pending = prefix;
+              if (!deferred) this.diag('Telemetry batch retained for recovery', err);
+            } else {
+              this.pending = null;
+              this.queue.splice(0, prefix.count);
+              this.drop(events.length, expired ? 'retry window expired' : 'delivery failed');
+              this.diag('Telemetry batch dropped', err);
+            }
             break; // the rest waits for the next interval
           }
         }
@@ -525,8 +570,6 @@ export class SentinelClient {
         this.collectSystem();
         if (this.inFlight) {
           this.drainAggregates();
-          this.drop(this.queue.length, 'shutdown');
-          this.queue = [];
         } else {
           await this.flush({ retries: 0 });
         }
@@ -534,6 +577,10 @@ export class SentinelClient {
         this.diag('final flush failed', err);
       }
     }
+    this.drop(this.queue.length, 'shutdown');
+    this.queue = [];
+    this.pending = null;
+    this.retrying = false;
     this.stopped = true;
     this.system?.stop();
     this.system = null;
