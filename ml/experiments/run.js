@@ -3,7 +3,17 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { features } from '../src/index.js';
-import { challengeDesign, challengeSchema, design, fixture, measure, schema, switches } from './design.js';
+import {
+  calibrationSchema,
+  challengeSchema,
+  customDesigns,
+  design,
+  expandedSchema,
+  fixture,
+  measure,
+  schema,
+  switches,
+} from './design.js';
 import { evaluate, root } from './report.js';
 
 async function run() {
@@ -15,13 +25,23 @@ async function run() {
       seed: { type: 'string', default: '42' },
       repeats: { type: 'string' },
       challenge: { type: 'boolean' },
+      expanded: { type: 'boolean' },
+      calibration: { type: 'boolean' },
     },
   });
-  if (options.challenge && (options.quick || options.repeats !== undefined))
-    throw Error('Invalid argument: challenge uses fixed full windows and repetition counts');
+  const selected = [
+    options.challenge && challengeSchema,
+    options.expanded && expandedSchema,
+    options.calibration && calibrationSchema,
+  ].filter(Boolean);
+  if (selected.length > 1) throw Error('Invalid argument: select a single matrix');
+  const matrix = selected[0] ?? schema;
+  const custom = customDesigns.get(matrix);
+  if (custom && (options.quick || options.repeats !== undefined))
+    throw Error('Invalid argument: this matrix uses fixed full windows and repetition counts');
   const seed = Number(options.seed),
     repeats = Number(options.repeats ?? '2');
-  const specs = options.challenge ? challengeDesign(seed) : design(seed, repeats);
+  const specs = custom ? custom(seed) : design(seed, repeats);
   const source = options.fixture ? 'fixture' : 'shopsphere';
   const windowsPerRun = options.quick ? 1 : 3,
     windowSeconds = options.quick ? 2 : 4;
@@ -37,19 +57,19 @@ async function run() {
     return;
   }
   if (process.env.NODE_ENV === 'production') throw Error('Local experiments only');
-  const control = switches(options.challenge);
+  const control = switches(matrix);
   const stop = new AbortController();
   const abort = () => stop.abort();
   process.once('SIGINT', abort);
   process.once('SIGTERM', abort);
   const id = source + '-' + randomUUID();
   const data = {
-    schema: options.challenge ? challengeSchema : schema,
+    schema: matrix,
     id,
     source,
     features,
     seed,
-    ...(options.challenge ? {} : { repeats }),
+    ...(custom ? {} : { repeats }),
     windowsPerRun,
     windowSeconds,
     startedAt: new Date().toISOString(),

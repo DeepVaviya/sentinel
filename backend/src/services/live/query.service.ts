@@ -69,6 +69,7 @@ export function toLiveIncidentDTO(
     unit: string;
     peakValue: number;
     lastValue: number;
+    analysis?: LiveIncidentDTO['analysis'];
     recovery?: {
       healthy?: number | null;
       required?: number | null;
@@ -83,6 +84,7 @@ export function toLiveIncidentDTO(
     projectId: d.project.toString(),
     source: 'LIVE',
     detectionMethod: 'RULE_BASED',
+    analysis: d.analysis,
     rule: d.rule,
     ruleLabel: LIVE_RULE_LABELS[d.rule],
     service: d.service,
@@ -181,6 +183,13 @@ export class LiveQueryService {
       version: s.version ?? '',
       status,
       statusReason: reason,
+      assessment:
+        status !== 'OFFLINE' &&
+        s.assessment &&
+        now - Date.parse(s.assessment.at) <= env.live.offlineAfterMs &&
+        Date.parse(s.assessment.at) <= now
+          ? s.assessment
+          : undefined,
       statusChangedAt: iso(s.statusChangedAt),
       firstSeenAt: new Date(s.firstSeenAt).toISOString(),
       lastHeartbeatAt: iso(s.lastHeartbeatAt),

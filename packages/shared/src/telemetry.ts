@@ -381,6 +381,7 @@ export interface MonitoredServiceDTO {
   version: string;
   status: ServiceStatus;
   statusReason: string;
+  assessment?: LiveAssessment;
   statusChangedAt: string | null;
   firstSeenAt: string;
   lastHeartbeatAt: string | null;
@@ -632,7 +633,26 @@ export interface RecentJourneyDTO {
   outcome: 'ok' | 'error';
 }
 
+export interface LiveAssessment {
+  at: string;
+  engine: 'onnxruntime' | 'portable' | 'rules';
+  label: 'Healthy' | 'Database slowdown' | 'CPU pressure' | 'Cache misses' | 'Unknown';
+  reason: string;
+  confidence?: number;
+  inputs?: [number, number, number];
+}
+
+export interface IncidentAnalysis {
+  state: 'pending' | 'complete' | 'limited';
+  at: string;
+  assessment?: LiveAssessment;
+  causes: Array<{ target: string; evidence: string[]; action: string; priority: number }>;
+  traceCount: number;
+  note: string;
+}
+
 export interface LiveIncidentDTO {
+  analysis?: IncidentAnalysis;
   id: string;
   projectId: string;
   source: 'LIVE';

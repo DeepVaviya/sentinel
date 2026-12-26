@@ -97,15 +97,15 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
 
 ## Phase 6: Advanced machine learning models ⬜
 
-- Anomaly detection (e.g. isolation forest, seasonal baselines) plus an "unknown" class for weak evidence
-- Training in Google Colab, export to ONNX
-- Model Performance page: false alarms per hour, incident recall, detection delay, confusion matrices on held-out runs
+- The Colab pilot and expanded experiments compare classifiers, evaluate an Isolation Forest baseline and export ONNX candidates. Phase 6C Extra Trees scored 62/66 with three false positives in 12 healthy windows.
+- The Phase 6D notebook adds healthy examples, confidence calibration and an Unknown review decision. Independent confirmation of improved false alarm rates and detection of unseen faults remains open.
+- The offline Model Performance page compares trial recall, detection delay, extrapolated false alarms per hour and confusion matrices. Deployment stays outside Phase 6.
 
 ## Phase 7: Model inference and root cause analysis ⬜
 
-- ONNX Runtime inference in Node (worker threads if needed)
-- Multi-signal root cause ranking using trace dependencies
-- Background jobs with BullMQ + Redis for heavier analysis
+- Implemented advisory inference for the bound ShopSphere catalog using the Phase 6D ONNX export, a portable evaluator and rule fallback.
+- Added evidence-ranked causes, directional trace analysis and durable background enrichment through BullMQ and Redis. See [verification notes](docs/phase-7.md).
+- Remaining validation includes independent traffic for the temporal review rule and a live browser exercise of the new panels. The separate SDK performance target remains open.
 
 ## Phase 8: AI Copilot and RAG ⬜
 

@@ -7,6 +7,7 @@ const LoginPage = lazy(() => import('@/pages/login-page'));
 const RegisterPage = lazy(() => import('@/pages/register-page'));
 const OverviewPage = lazy(() => import('@/pages/overview-page'));
 const ProjectsPage = lazy(() => import('@/pages/projects-page'));
+const ModelPerformancePage = lazy(() => import('@/pages/model-performance-page'));
 const ProjectDetailPage = lazy(() => import('@/pages/project-detail-page'));
 const LiveMetricsPage = lazy(() => import('@/pages/live-metrics-page'));
 const IncidentsPage = lazy(() => import('@/pages/incidents-page'));
@@ -57,6 +58,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <OverviewPage /> },
       { path: 'projects', element: <ProjectsPage /> },
+      { path: 'models', element: <ModelPerformancePage /> },
       { path: 'projects/:projectId', element: <ProjectDetailPage /> },
       { path: 'metrics', element: <LiveMetricsPage /> },
       { path: 'incidents', element: <IncidentsPage /> },

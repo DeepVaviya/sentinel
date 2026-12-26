@@ -20,6 +20,7 @@
     "@sentinel/ml": "0.2.0",
     "@sentinel/shared": "0.2.0",
     "bcryptjs": "^3.0.3",
+    "bullmq": "^5.81.6",
     "cookie": "^2.0.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -32,6 +33,12 @@
     "pino-http": "^11.0.0",
     "socket.io": "^4.8.4",
     "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "onnxruntime-node": "^1.22.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": { "optional": true }
   },
   "devDependencies": {
     "@sentinel-ai/sdk": "0.3.0",

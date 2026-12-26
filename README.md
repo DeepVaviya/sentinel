@@ -408,4 +408,12 @@ Use the Live monitoring sidebar for Trace Explorer, Dependency Map, Log Explorer
 
 Run `npm run experiment:plan` to inspect the controlled workload without starting traffic. Use `npm run experiment:run -- --quick` with the local ShopSphere data services running, or add `--fixture` to rehearse entirely in memory. See [datasets and evaluation](ml/datasets/README.md) for scope, commands, safety limits and the combined regression checklist.
 
+## Phase 7 live incident analysis
+
+Expand **Live Monitoring → Services → shopsphere-product-service** for the experimental catalog estimate. **Live Incidents** shows ranked explanations with supporting observations, sampled dependencies and suggested checks. Live rules retain control of incident creation and resolution. See [Phase 7 operation and verification](docs/phase-7.md) for scope, optional ONNX Runtime installation, fallback behavior and tests.
+
+## Phase 6 model evaluation
+
+Open **Workspace → Model Performance** at `/models` after signing in. The recorded Phase 6C results cover controlled ShopSphere trials. To compare a new candidate, extract `evaluation.json` from the [Phase 6D Colab results](ml/README.md#phase-6d-confidence-and-false-alarms) and choose **Open evaluation**. Files stay in the current tab. Reset returns to the recorded example. Model evaluation has no effect on live incident rules or simulation.
+
 Sentinel AI is a portfolio project. It runs entirely locally at no cost: no paid APIs, no cloud account and no GPU are required.

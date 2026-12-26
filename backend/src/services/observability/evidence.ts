@@ -4,7 +4,34 @@ import { REPO_ROOT } from '../../config/paths.js';
 import { LiveIncident, TelemetryError } from '../../models/live.model.js';
 import { search } from './client.js';
 import { safeLabel, servicePattern } from './traces.js';
-import type { LogEntry } from '@sentinel/shared';
+import type { LogEntry, ObservedTrace } from '@sentinel/shared';
+export function incidentTraces(
+  traces: ObservedTrace[],
+  service: string,
+  environment: string,
+  since: number,
+  until: number,
+) {
+  return traces
+    .map((t) => {
+      const spans = t.spans.filter(
+        (s) =>
+          s.attributes['deployment.environment.name'] === environment && s.start >= since && s.start <= until,
+      );
+      const first = spans[0];
+      if (!first || !spans.some((s) => s.service === service)) return null;
+      return {
+        ...t,
+        spans,
+        service: first.service,
+        name: first.name,
+        start: first.start,
+        ms: Math.max(...spans.map((s) => s.start + s.ms)) - first.start,
+        errors: spans.filter((s) => s.failed).length,
+      };
+    })
+    .filter((t): t is ObservedTrace => t !== null);
+}
 export function binding() {
   if (process.env.NODE_ENV === 'test' || process.env.OBS_ENABLED === 'false') return '';
   try {
@@ -50,23 +77,19 @@ export async function capture(
   if (project !== binding() || !servicePattern.test(service)) return;
   const since = now - 120000;
   const [traces, logs] = await Promise.all([
-    search({ service, since, until: now }).catch(() => []),
+    search({ service, since, until: now }).catch(() => undefined),
     TelemetryError.find({ project, service, environment, ts: { $gte: new Date(since), $lte: new Date(now) } })
       .sort({ ts: -1 })
       .limit(4)
       .lean(),
   ]);
+  const scoped = traces && incidentTraces(traces, service, environment, since, now);
   const snapshot = {
     at: new Date(now).toISOString(),
     environment,
     version,
     logs: logs.map(logEntry),
-    traces: traces
-      .filter((t) =>
-        t.spans.some(
-          (s) => s.service === service && s.attributes['deployment.environment.name'] === environment,
-        ),
-      )
+    traces: (scoped ?? [])
       .sort((a, b) => b.errors - a.errors || b.ms - a.ms)
       .slice(0, 3)
       .map((t) => ({
@@ -84,4 +107,5 @@ export async function capture(
     { _id: id, project, contextSnapshot: { $exists: false } },
     { $set: { contextSnapshot: snapshot } },
   );
+  return scoped;
 }

@@ -189,3 +189,11 @@ See [architecture](docs/observability/ARCHITECTURE.md) and [Windows verification
 ## 15. Phase 5 controlled experiments
 
 The [experiment runner](ml/datasets/README.md) creates a private, loopback ShopSphere product service and drives anonymous catalog reads. Experiment switches are injected only in that instance. There are no fault endpoints on the regular services. The dataset is separate from SDK ingestion, OpenTelemetry, simulation and the model artifact. Run IDs group all windows in one split. The thresholds and current logistic model are frozen before scoring. Phase 4 live regression, measured ShopSphere validation and the SDK 5% benchmark remain open.
+
+## 16. Phase 6 offline validation
+
+The measured Phase 6C Extra Trees candidate correctly classified 62 of 66 held-out windows. Three healthy windows were classified as CPU faults. CPU duty is a requested workload and can overlap normal measured CPU in individual windows. Phase 6D addresses this with new normal examples, grouped validation, calibrated scores and a separate manual-review policy. See the [training workflow](ml/README.md). The authenticated `/models` route displays the Phase 6C example and parses local evaluation JSON without upload or persistence. It does not run classifiers or change incident creation. Keep the simulation model, project telemetry and experimental results separate.
+
+## 17. Phase 7 incident analysis
+
+The [live advisory path](docs/phase-7.md) uses the reviewed Phase 6D Random Forest in `ml/models/catalog-v1.onnx`. The simulation still uses `ml/models/model.json`. Only the bound ShopSphere product service has an eligible feature set. Incident decisions remain rule-based. The live incident stores opening evidence and optional analysis. The worker can enrich an already resolved record without changing its status or timeline. Redis jobs carry scoped identifiers only. Versioned model updates require fresh validation and a matching digest and calibration policy. There is no automatic remediation.

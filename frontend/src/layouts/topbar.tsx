@@ -26,6 +26,7 @@ import { initials } from '@/utils/format';
 const SECTION_LABELS: Record<string, string> = {
   '': 'Overview',
   projects: 'Projects',
+  models: 'Model Performance',
   metrics: 'Simulated Metrics',
   live: 'Live Overview',
   incidents: 'Incidents',
@@ -57,6 +58,12 @@ const SIMULATION_SECTIONS = new Set(['', 'metrics', 'incidents', 'simulation']);
 
 /** Always tells the user where the numbers on screen come from. */
 function DataSourceIndicator({ section }: { section: string }) {
+  if (section === 'models')
+    return (
+      <Badge tone="accent" mono className="hidden md:inline-flex">
+        Offline evaluation
+      </Badge>
+    );
   if (section === 'live')
     return (
       <Badge
@@ -264,23 +271,27 @@ export function Topbar({ session, onOpenMobileNav }: { session: SessionDTO; onOp
         <Breadcrumbs />
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <label className="sr-only" htmlFor="project-select">
-          Project
-        </label>
-        <Select
-          id="project-select"
-          className="hidden w-44 md:block"
-          value={selected ?? ''}
-          onChange={(e) => setSelected(e.target.value || null)}
-          disabled={!projects.data?.length}
-        >
-          <option value="">All projects</option>
-          {projects.data?.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
+        {section !== 'models' && (
+          <>
+            <label className="sr-only" htmlFor="project-select">
+              Project
+            </label>
+            <Select
+              id="project-select"
+              className="hidden w-44 md:block"
+              value={selected ?? ''}
+              onChange={(e) => setSelected(e.target.value || null)}
+              disabled={!projects.data?.length}
+            >
+              <option value="">All projects</option>
+              {projects.data?.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </>
+        )}
         <DataSourceIndicator section={section} />
         {section === 'live' && sub !== 'observability' && <LiveFiltersBar />}
         {showRange && (

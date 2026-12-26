@@ -1,4 +1,5 @@
 import { Evidence } from './trace-panels';
+import { CauseRanking } from '@/features/live/analysis';
 import './observability.css';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -23,6 +24,8 @@ export default function LiveIncidentsPage() {
     queryKey: ['live', project?.id, 'incidents', status],
     queryFn: () => liveEndpoints.incidents(project!.id, status || undefined),
     enabled: !!project,
+    refetchInterval: (query) =>
+      query.state.data?.some((i) => i.analysis?.state === 'pending') ? 10000 : false,
   });
   const thresholds = useQuery({
     queryKey: ['live', 'thresholds'],
@@ -41,7 +44,7 @@ export default function LiveIncidentsPage() {
           </>
         }
         title="Live incidents"
-        description="Opened by deterministic rules over real telemetry, after a sustained breach with enough samples, and resolved automatically after healthy evaluations backed by fresh evidence. The simulator's ML model is not applied to live data, and Sentinel performs no automatic recovery."
+        description="Live rules open and resolve incidents from measured telemetry. Ranked causes and catalog estimates guide investigation. Sentinel takes no automatic recovery action."
         actions={
           <Select
             aria-label="Status"
@@ -114,6 +117,7 @@ export default function LiveIncidentsPage() {
                     {i.ruleLabel}: last {i.lastValue} {i.unit}, peak {i.peakValue} {i.unit}, threshold{' '}
                     {i.threshold} {i.unit}
                   </p>
+                  {i.analysis && <CauseRanking analysis={i.analysis} />}
                   <Evidence projectId={project?.id} id={i.id} service={i.service} opened={i.openedAt} />
                   <EChart
                     className="h-36"

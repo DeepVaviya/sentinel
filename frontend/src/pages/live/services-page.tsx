@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Select } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
+import { CatalogEstimate } from '@/features/live/analysis';
 import { LiveBadge, LiveGuard, ServiceStatusBadge, StaleBanner, Table, Td } from '@/features/live/common';
 import { mb, ms, toPoints } from '@/features/live/format';
 import { useLiveFilters, useLiveQuery, useLiveStream } from '@/hooks/use-live';
@@ -123,6 +124,7 @@ export default function ServicesPage() {
                       <tr>
                         <td colSpan={9} className="bg-bg-2/60 px-5 py-3">
                           <p className="mb-2 text-[12px] text-muted">{s.statusReason}</p>
+                          {s.assessment && <CatalogEstimate value={s.assessment} />}
                           <div className="mb-2 flex flex-wrap gap-2 text-[11.5px] text-muted">
                             <span>
                               Database:{' '}

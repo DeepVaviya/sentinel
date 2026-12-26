@@ -79,6 +79,7 @@ const monitoredServiceSchema = new Schema(
     version: { type: String, default: '' },
     status: { type: String, enum: SERVICE_STATUSES, default: 'UNKNOWN' },
     statusReason: { type: String, default: 'Waiting for the first heartbeat' },
+    assessment: Schema.Types.Mixed,
     statusChangedAt: { type: Date, default: null },
     firstSeenAt: { type: Date, required: true },
     lastHeartbeatAt: { type: Date, default: null },
@@ -283,10 +284,16 @@ const liveIncidentSchema = new Schema(
     lastValue: { type: Number, required: true },
     recovery: { healthy: Number, required: Number, state: String, reason: String, sampleAt: Date },
     contextSnapshot: Schema.Types.Mixed,
+    analysis: Schema.Types.Mixed,
+    analysisVersion: String,
     evidence: { type: [{ ts: Date, value: Number, samples: Number, _id: false }], default: [] },
     timeline: { type: [{ ts: Date, type: { type: String }, message: String, _id: false }], default: [] },
   },
   { timestamps: true },
+);
+liveIncidentSchema.index(
+  { 'analysis.state': 1, openedAt: 1 },
+  { partialFilterExpression: { 'analysis.state': 'pending' } },
 );
 liveIncidentSchema.index(
   { project: 1, dedupeKey: 1 },
