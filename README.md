@@ -404,4 +404,8 @@ Use the Live monitoring sidebar for Trace Explorer, Dependency Map, Log Explorer
 
 ---
 
+## Phase 5 local experiments
+
+Run `npm run experiment:plan` to inspect the controlled workload without starting traffic. Use `npm run experiment:run -- --quick` with the local ShopSphere data services running, or add `--fixture` to rehearse entirely in memory. See [datasets and evaluation](ml/datasets/README.md) for scope, commands, safety limits and the combined regression checklist.
+
 Sentinel AI is a portfolio project. It runs entirely locally at no cost: no paid APIs, no cloud account and no GPU are required.

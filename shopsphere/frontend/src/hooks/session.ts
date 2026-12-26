@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LoginInput, PublicUser, RegisterInput, Role } from '@shopsphere/shared';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { keys } from '@/lib/query';
 
 export interface SessionUser {
@@ -10,16 +10,33 @@ export interface SessionUser {
   role: Role;
 }
 
-export function useSession() {
-  const q = useQuery({
+export function sessionUnavailable(error: unknown) {
+  return error instanceof ApiError && (error.isNetwork || error.status === 408 || error.status >= 500);
+}
+
+export function sessionOptions() {
+  return queryOptions({
     queryKey: keys.session,
-    queryFn: () => api<{ user: SessionUser | null }>('/auth/session'),
+    queryFn: async () => {
+      try {
+        return await api<{ user: SessionUser | null }>('/auth/session');
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return { user: null };
+        throw error;
+      }
+    },
+    refetchInterval: (query) => (sessionUnavailable(query.state.error) ? 5000 : false),
     staleTime: 5 * 60_000,
   });
+}
+
+export function useSession() {
+  const q = useQuery(sessionOptions());
   return {
     user: q.data?.user ?? null,
     isLoading: q.isLoading,
     isError: q.isError,
+    unavailable: sessionUnavailable(q.error),
     error: q.error,
     refetch: q.refetch,
   };

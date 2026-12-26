@@ -127,7 +127,8 @@ describe('ingestion keys', () => {
     expect(text).not.toContain('hash');
     expect(list.body.data[0].masked).toMatch(/^snt_[a-f0-9]{12}_•+.{4}$/);
     const doc = await IngestionKey.findOne({}).lean();
-    expect(JSON.stringify(doc)).not.toContain(apiKey.split('_')[2]);
+    // The 32-character base64url secret can itself contain underscores.
+    expect(JSON.stringify(doc)).not.toContain(apiKey.slice(-32));
     expect(doc!.hash).toMatch(/^[a-f0-9]{64}$/);
   });
 

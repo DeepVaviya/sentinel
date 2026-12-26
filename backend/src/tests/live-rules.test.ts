@@ -112,7 +112,9 @@ describe('keys and fingerprints', () => {
     const b = generateKey();
     expect(a.apiKey).not.toBe(b.apiKey);
     expect(a.hash).toHaveLength(64);
-    expect(maskKey(a.prefix, a.last4)).not.toContain(a.apiKey.split('_')[2]!.slice(0, 8));
+    const secret = a.apiKey.slice(`snt_${a.prefix}_`.length);
+    expect(secret).toHaveLength(32);
+    expect(maskKey(a.prefix, a.last4)).not.toContain(secret.slice(0, 8));
   });
 
   it('groups errors that differ only by numbers or ids', () => {

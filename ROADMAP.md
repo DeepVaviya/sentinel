@@ -90,11 +90,10 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
 
 ## Phase 5: Dataset generation and controlled experiments ⬜
 
-- Synthetic ShopSphere traffic generator (local only) and reversible fault switches (slow query, CPU burn, cache TTL), moved from Phase 2
-
-- Recorded runs under different traffic levels and fault intensities
-- Train/test splits by entire run (no leakage); dataset versioning in `ml/datasets/`
-- Baselines: fixed thresholds against the current logistic regression
+- Implemented a [local experiment runner](ml/datasets/README.md) with read-only ShopSphere catalog traffic, bounded query delay, CPU load and cache TTL changes.
+- Record a seeded matrix of two traffic levels and seven conditions. Preserve complete runs in versioned datasets with disjoint train and test assignments.
+- Compare fixed thresholds with the frozen logistic model on held-out runs.
+- Pending combined verification with Phase 4 and a measured ShopSphere dataset. Fixture rehearsals do not establish live accuracy.
 
 ## Phase 6: Advanced machine learning models ⬜
 

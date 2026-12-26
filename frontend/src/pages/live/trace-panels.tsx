@@ -1,4 +1,4 @@
-import { short, ms, linkTrace } from './trace-format';
+import { short, ms, linkTrace, validSelection, checkoutWindow } from './trace-format';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -41,8 +41,11 @@ function ordered(rows: ObservedSpan[]) {
   for (const r of rows) visit(r, 0);
   return out;
 }
-export function Waterfall({ trace: t }: { trace: ObservedTrace }) {
+export function Waterfall({ trace }: { trace: ObservedTrace }) {
   const [zoom, set] = useState(1);
+  const [focus, setFocus] = useState(false);
+  const checkout = checkoutWindow(trace);
+  const t = focus && checkout ? checkout : trace;
   const length = Math.max(0.001, t.ms);
   return (
     <section className="obs-block">
@@ -51,15 +54,32 @@ export function Waterfall({ trace: t }: { trace: ObservedTrace }) {
           {t.name} · {ms(t.ms)}
         </strong>
         <Link to={'/live/observability/logs?traceId=' + t.id}>Related logs</Link>
+        {checkout && (
+          <button
+            aria-pressed={focus}
+            onClick={() => {
+              setFocus(!focus);
+              set(1);
+            }}
+          >
+            {focus ? 'Show full trace' : 'Focus on Checkout'}
+          </button>
+        )}
         <label>
           Zoom <input type="range" min={1} max={10} value={zoom} onChange={(e) => set(+e.target.value)} />
         </label>
       </header>
+      {focus && checkout && (
+        <p>
+          Checkout request only · {trace.spans.length - t.spans.length} spans outside the request hidden ·
+          full trace {ms(trace.ms)}
+        </p>
+      )}
       <p className="break-all font-mono">
         {t.id} · {t.spans.length} spans · {t.errors} failed ·{' '}
         {t.spans.filter((s) => s.attributes['db.system.name']).length} data operations
       </p>
-      <div className="overflow-auto max-h-[65vh]">
+      <div key={t === trace ? 'full' : 'focus'} className="overflow-auto max-h-[65vh]">
         <div style={{ minWidth: 650, width: zoom * 100 + '%' }}>
           <div className="ml-[230px] flex justify-between py-3 text-subtle">
             {[0, 1, 2, 3, 4].map((i) => (
@@ -108,13 +128,28 @@ export function Waterfall({ trace: t }: { trace: ObservedTrace }) {
     </section>
   );
 }
-export function DependencyGraph({ data }: { data: ObservabilityData }) {
-  const [selected, set] = useState(''),
+export function DependencyGraph({ data, onShowAll }: { data: ObservabilityData; onShowAll: () => void }) {
+  const [selection, set] = useState(''),
     [scale, zoom] = useState(1),
     [pan, move] = useState<[number, number]>([0, 0]);
   const edges = data.edges ?? [];
   const nodes = [...new Set([...(data.services ?? []), ...edges.flatMap((e) => [e.from, e.to])])];
-  if (!nodes.length) return <p>No registered services or observed calls.</p>;
+  const selected = validSelection(edges, selection);
+  // Discard stale state permanently, even if the same node returns on a later poll.
+  if (selected !== selection) set(selected);
+  const [isolated, explain] = useState('');
+  if (isolated && (!nodes.includes(isolated) || validSelection(edges, isolated))) explain('');
+  const choose = (n: string) => {
+    const valid = validSelection(edges, n);
+    explain(valid ? '' : n);
+    set(selected === n ? '' : valid);
+  };
+  const fit = () => {
+    zoom(1);
+    move([0, 0]);
+    set('');
+    explain('');
+  };
   const point = (s: string) => {
     const i = nodes.indexOf(s),
       angle = (2 * Math.PI * i) / nodes.length - Math.PI / 2;
@@ -126,135 +161,160 @@ export function DependencyGraph({ data }: { data: ObservabilityData }) {
     <section className="obs-block">
       <header>
         <strong>Observed calls · sampled traces</strong>
+        <button
+          className="text-accent"
+          onClick={() => {
+            fit();
+            onShowAll();
+          }}
+        >
+          Show All Connections
+        </button>
         <button onClick={() => zoom(Math.min(4, scale + 0.25))}>Zoom in</button>
         <button onClick={() => zoom(Math.max(0.5, scale - 0.25))}>Zoom out</button>
-        <button
-          onClick={() => {
-            zoom(1);
-            move([0, 0]);
-            set('');
-          }}
-        >
-          Fit all
-        </button>
+        <button onClick={fit}>Fit all</button>
       </header>
-      <div className="grid xl:grid-cols-[1fr_290px]">
-        <svg
-          viewBox="0 0 800 524"
-          className="w-full touch-none cursor-grab"
-          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={(e) => {
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              const k = 800 / e.currentTarget.clientWidth;
-              move([pan[0] + e.movementX * k, pan[1] + e.movementY * k]);
-            }
-          }}
-        >
-          <defs>
-            <marker id="callArrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
-              <path d="M0 0L6 3L0 6Z" fill="#9daec3" />
-            </marker>
-          </defs>
-          <g
-            transform={
-              'translate(' +
-              (pan[0] + 400) +
-              ' ' +
-              (pan[1] + 262) +
-              ') scale(' +
-              scale +
-              ') translate(-400 -262)'
-            }
+      {selected && (
+        <p role="status" className="mb-3 text-accent">
+          Selected {short(selected)} · {active.length} incoming or outgoing connections. Select again to
+          clear.
+        </p>
+      )}
+      {isolated && nodes.includes(isolated) && !validSelection(edges, isolated) && edges.length > 0 && (
+        <p role="status">
+          {short(isolated)} has no sampled connections in this window. Showing all observed calls.
+        </p>
+      )}
+      {!edges.length && (
+        <p role="status">
+          {data.warning
+            ? 'Connection data is unavailable. Check Jaeger and refresh.'
+            : 'No calls were sampled for these filters. Try a longer window, show all services or generate fresh traffic.'}
+        </p>
+      )}
+      {nodes.length > 0 && (
+        <div className="grid xl:grid-cols-[1fr_290px]">
+          <svg
+            viewBox="0 0 800 524"
+            className="w-full touch-none cursor-grab"
+            onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+            onPointerMove={(e) => {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                const k = 800 / e.currentTarget.clientWidth;
+                move([pan[0] + e.movementX * k, pan[1] + e.movementY * k]);
+              }
+            }}
           >
-            {edges.map((e) => {
-              const a = point(e.from),
-                b = point(e.to),
-                dx = b.x - a.x,
-                dy = b.y - a.y,
-                k = Math.min(70 / Math.abs(dx), 27 / Math.abs(dy));
-              return (
-                <path
-                  key={e.from + e.to}
-                  d={
-                    'M' +
-                    a.x +
-                    ' ' +
-                    a.y +
-                    ' Q' +
-                    ((a.x + b.x) / 2 - dy * 0.08) +
-                    ' ' +
-                    ((a.y + b.y) / 2 + dx * 0.08) +
-                    ' ' +
-                    (b.x - k * dx) +
-                    ' ' +
-                    (b.y - k * dy)
-                  }
-                  markerEnd="url(#callArrow)"
-                  stroke={e.errors ? '#ff6565' : '#56e6c2'}
-                  opacity={active.includes(e) ? 0.85 : 0.09}
-                  strokeWidth="2"
-                  fill="none"
-                  className="obs-flow"
-                >
-                  <title>
-                    {e.from} → {e.to} · {e.calls} calls
-                  </title>
-                </path>
-              );
-            })}
-            {nodes.map((n) => {
-              const pos = point(n);
-              return (
-                <g
-                  key={n}
-                  transform={'translate(' + pos.x + ' ' + pos.y + ')'}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={n}
-                  style={{ cursor: 'pointer' }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => set(n === selected ? '' : n)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') set(n);
-                  }}
-                >
-                  <rect
-                    x="-68"
-                    y="-25"
-                    width="136"
-                    height="50"
-                    rx="12"
-                    fill={selected === n ? '#31435a' : '#111b28'}
-                    stroke={color(n)}
-                  />
-                  <text textAnchor="middle" fill={color(n)} y="-2" fontSize="16">
-                    {short(n)}
-                  </text>
-                  <text textAnchor="middle" y="15" fontSize="11" fill="#94a3b8">
-                    {status(n)?.status ?? 'UNKNOWN'}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        </svg>
-        <aside className="overflow-auto max-h-[480px]">
-          <strong>{selected || 'All dependencies'}</strong>
-          <p>{status(selected)?.detail}</p>
-          {!active.length && <p>No observed calls in this sample.</p>}
-          {active.map((e) => (
-            <div className="border-b border-border py-3" key={e.from + e.to}>
-              <b>
-                {short(e.from)} → {short(e.to)}
-              </b>
-              <p>
-                {e.calls} calls · {ms(e.mean)} avg · {((100 * e.errors) / e.calls).toFixed(1)}% failed
-              </p>
-              {formatDateTime(new Date(e.last).toISOString())}
-            </div>
-          ))}
-        </aside>
-      </div>
+            <defs>
+              <marker id="callArrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+                <path d="M0 0L6 3L0 6Z" fill="#9daec3" />
+              </marker>
+            </defs>
+            <g
+              transform={
+                'translate(' +
+                (pan[0] + 400) +
+                ' ' +
+                (pan[1] + 262) +
+                ') scale(' +
+                scale +
+                ') translate(-400 -262)'
+              }
+            >
+              {edges.map((e) => {
+                const a = point(e.from),
+                  b = point(e.to),
+                  dx = b.x - a.x,
+                  dy = b.y - a.y,
+                  k = Math.min(70 / Math.abs(dx), 27 / Math.abs(dy));
+                return (
+                  <path
+                    key={e.from + e.to}
+                    d={
+                      'M' +
+                      a.x +
+                      ' ' +
+                      a.y +
+                      ' Q' +
+                      ((a.x + b.x) / 2 - dy * 0.08) +
+                      ' ' +
+                      ((a.y + b.y) / 2 + dx * 0.08) +
+                      ' ' +
+                      (b.x - k * dx) +
+                      ' ' +
+                      (b.y - k * dy)
+                    }
+                    markerEnd="url(#callArrow)"
+                    stroke={e.errors ? '#ff6565' : '#56e6c2'}
+                    opacity={active.includes(e) ? 0.95 : 0.24}
+                    strokeWidth={selected && active.includes(e) ? 3 : 2}
+                    fill="none"
+                    className="obs-flow"
+                  >
+                    <title>
+                      {e.from} → {e.to} · {e.calls} calls
+                    </title>
+                  </path>
+                );
+              })}
+              {nodes.map((n) => {
+                const pos = point(n);
+                return (
+                  <g
+                    key={n}
+                    transform={'translate(' + pos.x + ' ' + pos.y + ')'}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={n}
+                    aria-pressed={selected === n}
+                    style={{ cursor: 'pointer' }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => choose(n)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        choose(n);
+                      }
+                    }}
+                  >
+                    <rect
+                      x="-68"
+                      y="-25"
+                      width="136"
+                      height="50"
+                      rx="12"
+                      fill={selected === n ? '#31435a' : '#111b28'}
+                      stroke={selected === n ? '#fff' : color(n)}
+                      strokeWidth={selected === n ? 3 : 1}
+                    />
+                    <text textAnchor="middle" fill={color(n)} y="-2" fontSize="16">
+                      {short(n)}
+                    </text>
+                    <text textAnchor="middle" y="15" fontSize="11" fill="#94a3b8">
+                      {status(n)?.status ?? 'UNKNOWN'}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+          <aside className="overflow-auto max-h-[480px]">
+            <strong>{selected || 'All dependencies'}</strong>
+            <p>{status(selected)?.detail}</p>
+            {active.map((e) => (
+              <div className="border-b border-border py-3" key={e.from + e.to}>
+                <b>
+                  {short(e.from)} → {short(e.to)}
+                </b>
+                <p>
+                  {e.calls} calls · {ms(e.mean)} avg · {((100 * e.errors) / e.calls).toFixed(1)}% failed
+                </p>
+                {formatDateTime(new Date(e.last).toISOString())}
+              </div>
+            ))}
+          </aside>
+        </div>
+      )}
     </section>
   );
 }

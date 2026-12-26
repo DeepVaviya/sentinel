@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { budget, queries } from '../services/observability/metrics.js';
+import { budget, queries, deliveryHealth } from '../services/observability/metrics.js';
 import { analyze, dependencies, parseTraces } from '../services/observability/traces.js';
 import { search, metrics } from '../services/observability/client.js';
 import { permitted } from '../services/observability/access.js';
@@ -200,6 +200,9 @@ it('computes only observed directed calls and flags repeated operations', () => 
     { to: 'MongoDB', calls: 5, errors: 1, mean: 200 },
   ]);
   expect(analyze(rows).some((f) => f.observation.includes('N+1'))).toBe(true);
+  expect(analyze(rows, 'shopsphere-gateway').some((f) => f.service !== 'shopsphere-gateway')).toBe(false);
+  expect(analyze(rows, 'shopsphere-cart-service').length).toBeGreaterThan(0);
+  expect(analyze(rows, 'shopsphere-payment-service')).toEqual([]);
   expect(dependencies([])).toEqual([]);
 });
 it('uses a bounded Jaeger time range and handles empty Prometheus data', async () => {
@@ -244,4 +247,35 @@ it('preserves checkout revalidation across price changes and the shipping thresh
   };
   expect(quote(998)).not.toEqual(quote(999));
   expect(quote(998)).not.toEqual(quote(899));
+});
+
+it('uses one Prometheus instant for all SLO series including historical windows', async () => {
+  const requests: URL[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    requests.push(new URL(url));
+    return Response.json({
+      status: 'success',
+      data: { resultType: 'vector', result: [{ value: [123, '49.836'] }] },
+    });
+  });
+  const m = (await metrics('15m', '', 0.5, 123456)).metrics;
+  expect(requests).toHaveLength(Object.keys(queries('15m')).length);
+  expect(new Set(requests.map((u) => u.searchParams.get('time')))).toEqual(new Set(['123.456']));
+  expect(budget('success', 99.9, m.total, m.success)).toMatchObject({ compliance: 100, bad: 0, burn: 0 });
+});
+
+it('normalizes machine rounding without masking inconsistent series or traffic gaps', () => {
+  expect(budget('sli', 99, 0.3, 0.1 + 0.2)).toMatchObject({ good: 0.3, compliance: 100, bad: 0 });
+  expect(budget('sli', 99, 49.836, 49.837).total).toBeNull();
+  expect(budget('sli', 99, 100, 0)).toMatchObject({ remaining: -99, burn: 100, compliance: 0 });
+  expect(budget('sli', 99, undefined, 0).total).toBeNull();
+  expect(budget('sli', 99, 10, Number.NaN).total).toBeNull();
+});
+
+it('a recent Prometheus sample cannot hide an offline Collector', () => {
+  expect(deliveryHealth(false, { lastSample: 199 }, 200000).status).toBe('OFFLINE');
+  expect(deliveryHealth(true, { lastSample: 199 }, 200000).status).toBe('HEALTHY');
+  expect(deliveryHealth(true, { lastSample: 199, exportFailures: 2 }, 200000).status).toBe('DEGRADED');
+  expect(deliveryHealth(true, { lastSample: 1 }, 200000).status).toBe('UNKNOWN');
+  expect(deliveryHealth(true, {}, 200000).status).toBe('UNKNOWN');
 });

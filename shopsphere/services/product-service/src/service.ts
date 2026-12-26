@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { Types } from 'mongoose';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -67,7 +68,18 @@ function setCacheHeader(res: Response, hit: boolean) {
   res.setHeader('X-Cache', hit ? 'HIT' : 'MISS');
 }
 
-export function createProductService(config: ShopConfig, opts: { logger?: Logger } = {}) {
+/** Only supplied by the private experiment runner. No request can select a fault. */
+export interface CatalogExperiment {
+  namespace: string;
+  ttlSeconds: number;
+  queryDelayMs: number;
+}
+
+export function createProductService(
+  config: ShopConfig,
+  opts: { logger?: Logger; experiment?: () => CatalogExperiment } = {},
+) {
+  if (config.isProduction && opts.experiment) throw new Error('Catalog experiments are local only');
   const base = createServiceBase(config, 'product', { logger: opts.logger, db: 'products' });
   const { logger, mongo, cache, metrics } = base;
   const models = createProductModels(mongo.conn, (s) => mongo.instrument(s));
@@ -203,7 +215,13 @@ export function createProductService(config: ShopConfig, opts: { logger?: Logger
       app.get('/products', async (req, res) => {
         const q = parse(productQuerySchema, req.query);
         const key = `v${await catalogVersion()}:${hashKey(q)}`;
-        const { value, hit } = await cache.wrap('list', key, CACHE_TTL.list, () => listProducts(q));
+        const experiment = opts.experiment?.();
+        const { value, hit } = await cache.wrap(
+          experiment?.namespace ?? 'list',
+          key,
+          experiment?.ttlSeconds ?? CACHE_TTL.list,
+          () => listProducts(q),
+        );
         setCacheHeader(res, hit);
         res.json(value);
       });
@@ -339,7 +357,11 @@ export function createProductService(config: ShopConfig, opts: { logger?: Logger
         (await orders.get<{ eligible: boolean }>('/internal/delivered/' + user + '/' + id)).eligible;
       app.get('/products/:id/reviews', async (req, res) => {
         const id = parse(objectIdSchema, req.params.id);
+        const experiment = opts.experiment?.();
+        const started = experiment ? performance.now() : 0;
+        if (experiment?.queryDelayMs) await wait(experiment.queryDelayMs);
         const p = await Product.findOne({ _id: id, active: true }).select('+reviews').lean();
+        if (experiment) res.setHeader('X-Experiment-Db-Ms', (performance.now() - started).toFixed(3));
         if (!p) throw notFound('Product');
         const items = (p.reviews ?? [])
           .map(({ reviewId, stars, text, at }) => ({ reviewId, stars, text, at }))

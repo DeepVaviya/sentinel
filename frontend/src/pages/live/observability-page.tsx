@@ -7,7 +7,7 @@ import { useLiveFilters, useLiveStream } from '@/hooks/use-live';
 import { api } from '@/services/api';
 import { formatDateTime } from '@/utils/format';
 import { DependencyGraph, Waterfall } from './trace-panels';
-import { short, ms, linkTrace } from './trace-format';
+import { short, ms, linkTrace, sortedFindings } from './trace-format';
 import './observability.css';
 const titles: Record<string, string> = {
   traces: 'Trace Explorer',
@@ -27,6 +27,7 @@ const descriptions: Record<string, string> = {
     'Estimated counts from counter increases. Excludes probes, unmatched routes and 4xx responses. Checkout counts terminal attempt outcomes across the stack.',
   status: 'Local monitoring infrastructure and the latest ShopSphere connection reports.',
 };
+const stackMetrics = new Set(['checkout', 'confirmed', 'exportFailures', 'queueDrops', 'refused']);
 const fmt = (v: number) => Number(v.toFixed(3)).toLocaleString();
 export default function ObservabilityPage() {
   const { view = 'status' } = useParams();
@@ -41,6 +42,8 @@ function Panel({ view, projectId }: { view: string; projectId?: string }) {
       [...params].filter(([k]) => ['service', 'until', 'traceId', 'correlation', 'window'].includes(k)),
     ),
   );
+  const [graphVersion, resetGraph] = useState(0);
+  const [order, sort] = useState('severity');
   const [page, setPage] = useState(0),
     [paused, pause] = useState(false);
   const update = (k: string, v: string) => {
@@ -182,6 +185,8 @@ function Panel({ view, projectId }: { view: string; projectId?: string }) {
             to={'/live/observability/' + view}
             onClick={(e) => {
               if (!params.size) {
+                resetGraph((v) => v + 1);
+                sort('severity');
                 set({});
                 setPage(0);
                 e.currentTarget.closest('form')?.reset();
@@ -241,10 +246,12 @@ function Panel({ view, projectId }: { view: string; projectId?: string }) {
           ) : (
             <p>No matching traces. Check traffic, sampling and collector health.</p>
           )}
-          {rows[0] && <Waterfall trace={rows[0]} />}
+          {rows[0] && <Waterfall key={rows[0].id} trace={rows[0]} />}
         </>
       )}
-      {data && view === 'dependencies' && <DependencyGraph data={data} />}
+      {data && view === 'dependencies' && (
+        <DependencyGraph key={graphVersion} data={data} onShowAll={() => update('service', '')} />
+      )}
       {data?.logs && (
         <section className="obs-block">
           {!data.logs.length && <p>No matching logs yet.</p>}
@@ -289,10 +296,26 @@ function Panel({ view, projectId }: { view: string; projectId?: string }) {
       )}
       {data?.findings && (
         <section className="obs-block">
+          <header>
+            <strong>{filter.service || 'All services'}</strong>
+            <label>
+              Sort findings
+              <select value={order} onChange={(e) => sort(e.target.value)}>
+                <option value="severity">Severity</option>
+                <option value="duration">Duration · slowest first</option>
+                <option value="service">Service · A–Z</option>
+              </select>
+            </label>
+            <p>Findings use the selected service. Trace links include cross-service context.</p>
+          </header>
           {!data.findings.length && (
-            <p>No rule breached in the available samples. Check telemetry coverage below.</p>
+            <p>
+              {data.metrics?.total == null || !data.metrics.total
+                ? 'Insufficient request data for this window. Check sampling or select a longer range.'
+                : 'No rule breached in the available samples. Check telemetry coverage below.'}
+            </p>
           )}
-          {data.findings.map((f, i) => (
+          {sortedFindings(data.findings, order).map((f, i) => (
             <article key={i}>
               <b className="text-warning">
                 {f.severity} · {f.service}
@@ -360,19 +383,21 @@ function Panel({ view, projectId }: { view: string; projectId?: string }) {
             <span>— insufficient data</span>
           </header>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {Object.entries(data.metrics).map(([k, v]) => (
-              <div key={k}>
-                {k.replace(/[A-Z]/g, (l) => ' ' + l.toLowerCase())}
-                {['p50', 'p95', 'p99', 'loop'].includes(k) ? ' (s)' : ''}
-                <h3>
-                  {v == null
-                    ? '—'
-                    : k === 'lastSample'
-                      ? formatDateTime(new Date(v * 1000).toISOString())
-                      : fmt(v)}
-                </h3>
-              </div>
-            ))}
+            {Object.entries(data.metrics)
+              .filter(([k]) => view !== 'bottlenecks' || !filter.service || !stackMetrics.has(k))
+              .map(([k, v]) => (
+                <div key={k}>
+                  {k.replace(/[A-Z]/g, (l) => ' ' + l.toLowerCase())}
+                  {['p50', 'p95', 'p99', 'loop'].includes(k) ? ' (s)' : ''}
+                  <h3>
+                    {v == null
+                      ? '—'
+                      : k === 'lastSample'
+                        ? formatDateTime(new Date(v * 1000).toISOString())
+                        : fmt(v)}
+                  </h3>
+                </div>
+              ))}
           </div>
         </section>
       )}

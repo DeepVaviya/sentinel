@@ -55,7 +55,7 @@ function SearchBox({ className, onDone }: { className?: string; onDone?: () => v
 }
 
 function AccountMenu() {
-  const { user } = useSession();
+  const { user, isError } = useSession();
   const logout = useLogout();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -68,6 +68,8 @@ function AccountMenu() {
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
+  if (isError && !user)
+    return <span className="hidden text-sm text-muted sm:inline">Account unavailable</span>;
   if (!user) {
     return (
       <Link
@@ -148,7 +150,7 @@ function AccountMenu() {
 }
 
 function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { user } = useSession();
+  const { user, isError } = useSession();
   const categories = useCategories();
   const logout = useLogout();
   const link = 'block rounded-xl px-3 py-2.5 text-[15px] text-ink hover:bg-sand';
@@ -203,7 +205,9 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
               <p className="px-3 pt-4 pb-1 text-xs font-medium tracking-wide text-subtle uppercase">
                 Account
               </p>
-              {user ? (
+              {isError && !user ? (
+                <span className={link}>Account unavailable</span>
+              ) : user ? (
                 <>
                   {user.role === 'customer' && (
                     <>
@@ -419,9 +423,27 @@ export function FullPageSpinner() {
 }
 
 export function RequireAuth({ children, admin }: { children: ReactNode; admin?: boolean }) {
-  const { user, isLoading } = useSession();
+  const { user, isLoading, isError, unavailable, refetch } = useSession();
   const location = useLocation();
   if (isLoading) return <FullPageSpinner />;
+  if (isError)
+    return (
+      <section className="mx-auto max-w-lg px-6 py-20 text-center" role="alert">
+        <h1 className="text-xl font-semibold text-ink">Unable to verify your session</h1>
+        <p className="my-4 text-sm text-muted">
+          {unavailable
+            ? 'Account services are temporarily unavailable. We’ll reconnect automatically.'
+            : 'Please try again to continue.'}
+        </p>
+        <button
+          type="button"
+          className="rounded-full bg-ink px-5 py-2 text-white"
+          onClick={() => void refetch()}
+        >
+          Try again
+        </button>
+      </section>
+    );
   if (!user)
     return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   if (!admin && user.role === 'admin') return <Navigate to="/admin" replace />;

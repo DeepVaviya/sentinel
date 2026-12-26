@@ -108,8 +108,11 @@ of `[A-Za-z0-9._:-]`; anything else is ignored and a fresh id is generated.
 - Recording calls are synchronous O(1) updates of in-memory aggregates; nothing touches the network on the request path.
 - Aggregates are drained into a bounded buffer and sent in batches every `flushIntervalMs`. Only one batch is in flight.
 - Each batch has a stable `batchId`, so a retried batch is de-duplicated by the server.
-- Retries: network errors, timeouts and 5xx/429 retry with backoff up to `maxRetries`, then the batch is dropped
-  and counted in `failedBatches`/`droppedEvents`. 400/404/413/422 are not retried. 401/403 switch the client to
+- Network failures, timeouts and 5xx/429 use up to `maxRetries` immediate retries with backoff.
+  After exhaustion, the SDK counts one failed batch and keeps its events inside the queue limit.
+  Each later flush tries that same batch ID once before newer events. A failed attempt at or after
+  15 minutes from the first send drops the batch. Zero retries disables deferral. Shutdown is best effort.
+  Only actual discards increment `droppedEvents`. 400/404/413/422 are not retried. 401/403 switch the client to
   `unauthorized` and it stops sending (fix the key and restart).
 - If Sentinel is down, the monitored app keeps working: the buffer fills to `maxQueueSize`, then new events are dropped
   and counted. Memory stays bounded.

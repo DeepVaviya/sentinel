@@ -1,6 +1,6 @@
 import express from 'express';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SentinelClient } from '../src/core/client.js';
 import { getContext, injectHeaders, jobMetadata, runWithContext } from '../src/core/context.js';
 import { expressErrorHandler, expressMiddleware } from '../src/middleware/express.js';
@@ -63,13 +63,33 @@ describe('client batching and transport', () => {
     expect(c.status()).toMatchObject({ retries: 2, sentBatches: 1, droppedEvents: 0 });
   });
 
-  it('drops and counts a batch after maxRetries and keeps working', async () => {
-    const { fetchImpl, calls } = stubFetch(['network']);
+  it('retains the unacknowledged prefix after maxRetries, then delivers it once before newer events', async () => {
+    const { fetchImpl, calls } = stubFetch(['network', 'network', 503, 200, 200]);
     const c = track(makeClient({ maxRetries: 2 }, { fetchImpl }));
     c.captureError(new Error('x'));
     await c.flush();
     expect(calls).toHaveLength(3);
-    expect(c.status()).toMatchObject({ state: 'offline', failedBatches: 1, droppedEvents: 1, buffered: 0 });
+    expect(c.status()).toMatchObject({
+      state: 'offline',
+      failedBatches: 1,
+      droppedEvents: 0,
+      buffered: 1,
+      retrying: true,
+    });
+    c.log('warn', 'new event');
+    await Promise.all([c.flush(), c.flush()]);
+    expect(calls).toHaveLength(5);
+    expect(calls[3]!.body.batchId).toBe(calls[0]!.body.batchId);
+    expect(calls[3]!.body.events).toEqual(calls[0]!.body.events);
+    expect(calls[4]!.body.batchId).not.toBe(calls[0]!.body.batchId);
+    expect(c.status()).toMatchObject({
+      state: 'connected',
+      sentEvents: 2,
+      buffered: 0,
+      retrying: false,
+      retries: 3,
+      droppedEvents: 0,
+    });
   });
 
   it('stops sending on 401 (unauthorized) without retrying', async () => {
@@ -334,4 +354,100 @@ it('reports idle dependencies, bounded recent loss, retry causes and delivery me
   });
   await c.heartbeat();
   expect(calls.at(-1)!.body.sdk.counters.lastDelivery).toBeTruthy();
+});
+
+it('keeps a stable id across an ambiguous acknowledgement, including redacted journey logs', async () => {
+  const stored = new Map<string, string>();
+  let attempts = 0;
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const payload = JSON.parse(String(init?.body));
+    const duplicate = stored.has(payload.batchId);
+    if (!duplicate) stored.set(payload.batchId, JSON.stringify(payload.events));
+    if (++attempts <= 2) throw new Error('lost acknowledgement');
+    return Response.json({ data: { duplicate, rejected: 0 } });
+  };
+  const c = track(makeClient({ maxRetries: 1 }, { fetchImpl }));
+  c.log('error', 'lost response', { password: 'private-test-value' });
+  await c.flush();
+  await c.flush();
+  expect(attempts).toBe(3);
+  expect(stored.size).toBe(1);
+  expect([...stored.values()].join()).not.toContain('private-test-value');
+  expect(c.status()).toMatchObject({ sentEvents: 1, droppedEvents: 0, buffered: 0 });
+});
+
+it('counts retained events toward capacity and records actual losses on expiry', async () => {
+  const { fetchImpl } = stubFetch([503]);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100000);
+  try {
+    const c = track(makeClient({ maxRetries: 1, maxQueueSize: 10, maxBatchSize: 10 }, { fetchImpl }));
+    for (let i = 0; i < 10; i++) c.log('warn', 'buffered');
+    await c.flush();
+    c.log('warn', 'overflow');
+    expect(c.status()).toMatchObject({ buffered: 10, droppedEvents: 1, overflow: 1 });
+    clock.mockReturnValue(100000 + 15 * 60000);
+    await c.flush();
+    expect(c.status()).toMatchObject({
+      buffered: 0,
+      droppedEvents: 11,
+      failedBatches: 1,
+      retrying: false,
+      lastCause: 'retry window expired',
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('never defers permanent rejections or retries when explicitly disabled', async () => {
+  for (const code of [422, 503]) {
+    const { fetchImpl, calls } = stubFetch([code]);
+    const c = track(makeClient({ maxRetries: code === 422 ? 3 : 0 }, { fetchImpl }));
+    c.log('warn', 'message');
+    await c.flush();
+    await c.flush();
+    expect(calls).toHaveLength(1);
+    expect(c.status()).toMatchObject({ buffered: 0, droppedEvents: 1, retrying: false });
+  }
+});
+
+it('drains a correlated outage journey automatically on the next scheduled flush', async () => {
+  vi.useFakeTimers();
+  const { fetchImpl, calls } = stubFetch([200, 503, 503, 200]);
+  const c = track(makeClient({ maxRetries: 1, flushIntervalMs: 1000 }, { fetchImpl }).start());
+  try {
+    runWithContext({ correlationId: 'checkout-recovery', requestId: 'request-1' }, () => {
+      c.log('warn', 'request completed');
+      c.recordSpan({
+        kind: 'http',
+        name: '/orders/checkout',
+        status: 200,
+        outcome: 'ok',
+        durationMs: 50,
+        correlationId: 'checkout-recovery',
+        requestId: 'request-1',
+      });
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(c.status()).toMatchObject({ buffered: 2, droppedEvents: 0, retrying: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    const batches = calls.filter((x) => x.url.endsWith('/batch'));
+    expect(batches).toHaveLength(3);
+    expect(new Set(batches.map((x) => x.body.batchId)).size).toBe(1);
+    expect(batches.at(-1)!.body.events).toMatchObject([
+      { type: 'log', correlationId: 'checkout-recovery' },
+      { type: 'span', correlationId: 'checkout-recovery', requestId: 'request-1' },
+    ]);
+    expect(c.status()).toMatchObject({
+      state: 'connected',
+      buffered: 0,
+      retrying: false,
+      sentBatches: 1,
+      sentEvents: 2,
+      droppedEvents: 0,
+    });
+  } finally {
+    vi.useRealTimers();
+    await c.shutdown();
+  }
 });

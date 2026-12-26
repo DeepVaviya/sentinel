@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { connection } from 'mongoose';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { liveQuerySchema, type ObservabilityData } from '@sentinel/shared';
 import { orgContext, requirePermission } from '../middleware/auth.js';
@@ -10,7 +10,9 @@ import { analyze, dependencies, servicePattern } from '../services/observability
 import { binding, logEntry } from '../services/observability/evidence.js';
 import { permitted } from '../services/observability/access.js';
 import { metrics, search, registered, operations, readLocal } from '../services/observability/client.js';
-import { windows, budget, metricHints } from '../services/observability/metrics.js';
+import { windows, budget, metricHints, deliveryHealth } from '../services/observability/metrics.js';
+
+const { connection } = mongoose;
 
 const goal = z.coerce.number().min(1).max(99.9999);
 const query = z
@@ -51,7 +53,7 @@ async function health(project: string): Promise<ObservabilityData> {
   const items: NonNullable<ObservabilityData['health']> = await Promise.all(
     checks.map(async ([name, target, path]) => {
       try {
-        const raw = await readLocal(target, path);
+        const raw = await readLocal(target, path, false);
         const degraded = target === 'grafana' && JSON.parse(raw).database !== 'ok';
         return {
           name,
@@ -105,18 +107,8 @@ async function health(project: string): Promise<ObservabilityData> {
     });
   }
   const readings = await metrics('5m', '', 0.5);
-  const signals = readings.metrics;
-  const bad = ['queueDrops', 'refused', 'exportFailures'].some((k) => (signals[k] ?? 0) > 0);
-  const stale = signals.lastSample == null || Date.now() / 1000 - signals.lastSample > 100;
-  items.push({
-    name: 'OTLP delivery',
-    status: bad ? 'DEGRADED' : stale ? 'UNKNOWN' : 'HEALTHY',
-    detail: bad
-      ? 'Collector reports failure, refusal or queue loss in the last five minutes'
-      : stale
-        ? 'No recent process sample'
-        : 'Fresh process samples. Check export metrics for trace coverage.',
-  });
+  const connected = items.some((item) => item.name === 'Collector' && item.status === 'HEALTHY');
+  items.push({ name: 'OTLP delivery', ...deliveryHealth(connected, readings.metrics) });
   return { health: items, services: services.map((s) => s.name), ...readings };
 }
 async function read(resource: string, q: Q, id?: string): Promise<ObservabilityData> {
@@ -151,7 +143,7 @@ async function read(resource: string, q: Q, id?: string): Promise<ObservabilityD
     return { logs: docs.slice(0, 40).map(logEntry), next: docs.length > 40 };
   }
   if (resource === 'metrics' || resource === 'reliability') {
-    const out = await metrics(q.window, service ?? '', Number(q.threshold));
+    const out = await metrics(q.window, service ?? '', Number(q.threshold), until);
     if (resource === 'metrics') return out;
     const m = out.metrics;
     return {
@@ -188,11 +180,11 @@ async function read(resource: string, q: Q, id?: string): Promise<ObservabilityD
     };
   }
   if (resource === 'bottlenecks') {
-    const out = await metrics(q.window, service ?? '', Number(q.threshold));
+    const out = await metrics(q.window, service ?? '', Number(q.threshold), until);
     return {
       ...out,
       warning: [out.warning, result.warning].filter(Boolean).join(' '),
-      findings: [...metricHints(out.metrics, service ?? ''), ...analyze(traces)],
+      findings: [...metricHints(out.metrics, service ?? ''), ...analyze(traces, service)],
     };
   }
   const list = traces
