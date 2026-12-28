@@ -7,6 +7,7 @@ const LoginPage = lazy(() => import('@/pages/login-page'));
 const RegisterPage = lazy(() => import('@/pages/register-page'));
 const OverviewPage = lazy(() => import('@/pages/overview-page'));
 const ProjectsPage = lazy(() => import('@/pages/projects-page'));
+const ModelPerformancePage = lazy(() => import('@/pages/model-performance-page'));
 const ProjectDetailPage = lazy(() => import('@/pages/project-detail-page'));
 const LiveMetricsPage = lazy(() => import('@/pages/live-metrics-page'));
 const IncidentsPage = lazy(() => import('@/pages/incidents-page'));
@@ -24,6 +25,7 @@ const LiveCacheQueuesPage = lazy(() => import('@/pages/live/cache-queues-page'))
 const LiveErrorsPage = lazy(() => import('@/pages/live/errors-page'));
 const LiveJourneyPage = lazy(() => import('@/pages/live/request-journey-page'));
 const LiveIncidentsPage = lazy(() => import('@/pages/live/live-incidents-page'));
+const CopilotPage = lazy(() => import('@/pages/live/copilot-page'));
 const LiveIntegrationsPage = lazy(() => import('@/pages/live/integrations-page'));
 
 const router = createBrowserRouter([
@@ -57,6 +59,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <OverviewPage /> },
       { path: 'projects', element: <ProjectsPage /> },
+      { path: 'models', element: <ModelPerformancePage /> },
       { path: 'projects/:projectId', element: <ProjectDetailPage /> },
       { path: 'metrics', element: <LiveMetricsPage /> },
       { path: 'incidents', element: <IncidentsPage /> },
@@ -72,6 +75,7 @@ const router = createBrowserRouter([
       { path: 'live/errors', element: <LiveErrorsPage /> },
       { path: 'live/requests', element: <LiveJourneyPage /> },
       { path: 'live/incidents', element: <LiveIncidentsPage /> },
+      { path: 'live/copilot', element: <CopilotPage /> },
       { path: 'live/integrations', element: <LiveIntegrationsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

@@ -408,4 +408,22 @@ Use the Live monitoring sidebar for Trace Explorer, Dependency Map, Log Explorer
 
 Run `npm run experiment:plan` to inspect the controlled workload without starting traffic. Use `npm run experiment:run -- --quick` with the local ShopSphere data services running, or add `--fixture` to rehearse entirely in memory. See [datasets and evaluation](ml/datasets/README.md) for scope, commands, safety limits and the combined regression checklist.
 
+## Phase 8.5 live investigations
+
+Open **AI Copilot** and choose a live incident. Use Replay for chronological evidence, Impact for sampled checkout and payment outcomes, History for prior resolutions, Trends for service comparisons and Postmortem for a local report. Try “Show the slowest services in the last hour” followed by “What about the last 15 minutes?” See [investigation examples and data limits](docs/phase-8.5.md).
+
+## Phase 8 incident Copilot
+
+Open **Live Monitoring → AI Copilot** or choose **Ask Copilot** on a live incident. Select a question such as “How did this incident recover?” and follow the numbered citation to its source. The default view retrieves evidence without loading a language model. Select **Add a local Qwen explanation** before asking for a short interpretation alongside the evidence.
+
+The local model defaults to `qwen2.5:1.5b` in Ollama. No API key or cloud endpoint is required. See [operation and limitations](docs/phase-8.md) and [incident runbooks](docs/incident-runbooks.md).
+
+## Phase 7 live incident analysis
+
+Expand **Live Monitoring → Services → shopsphere-product-service** for the experimental catalog estimate. **Live Incidents** shows ranked explanations with supporting observations, sampled dependencies and suggested checks. Live rules retain control of incident creation and resolution. See [Phase 7 operation and verification](docs/phase-7.md) for scope, optional ONNX Runtime installation, fallback behavior and tests.
+
+## Phase 6 model evaluation
+
+Open **Workspace → Model Performance** at `/models` after signing in. The recorded Phase 6C results cover controlled ShopSphere trials. To compare a new candidate, extract `evaluation.json` from the [Phase 6D Colab results](ml/README.md#phase-6d-confidence-and-false-alarms) and choose **Open evaluation**. Files stay in the current tab. Reset returns to the recorded example. Model evaluation has no effect on live incident rules or simulation.
+
 Sentinel AI is a portfolio project. It runs entirely locally at no cost: no paid APIs, no cloud account and no GPU are required.

@@ -1,6 +1,9 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
-import { ingestionKeyCreateSchema, liveQuerySchema } from '@sentinel/shared';
+import { copilotQuestionSchema, dashboardQuery, ingestionKeyCreateSchema, liveQuerySchema } from '@sentinel/shared';
+import { investigate } from '../services/live/investigation.js';
+import { dashboard } from '../services/live/incident-dashboard.js';
+import { askCopilot } from '../services/live/copilot.js';
 import { orgContext } from '../middleware/auth.js';
 import { audit } from '../services/audit.service.js';
 import type { Services } from '../services/container.js';
@@ -46,6 +49,30 @@ export function createLiveController({ liveQuery, live }: Services) {
       const { organizationId } = orgContext(req);
       const { projectId, status } = parseInput(incidentsQuery, req.query);
       res.json({ data: await liveQuery.incidents(organizationId, projectId, status) });
+    }) as RequestHandler,
+    investigation: (async(req,res)=>{
+      const {organizationId}=orgContext(req);
+      const {projectId}=parseInput(projectQuery,req.query);
+      const incident=await liveQuery.incident(organizationId,projectId,String(req.params.id));
+      res.set('Cache-Control','no-store').json({data:await investigate(organizationId,incident)});
+    }) as RequestHandler,
+    dashboard: (async(req,res)=>{
+      const {organizationId}=orgContext(req);
+      const {projectId,metric,range}=parseInput(dashboardQuery,req.query);
+      const incident=await liveQuery.incident(organizationId,projectId,String(req.params.id));
+      res.set('Cache-Control','no-store').json({data:await dashboard(organizationId,incident,metric,range)});
+    }) as RequestHandler,
+    copilot: (async (req, res) => {
+      const { organizationId,user } = orgContext(req);
+      const { projectId, question, evidenceOnly } = parseInput(copilotQuestionSchema, req.body);
+      const stop = new AbortController();
+      res.once('close', () => stop.abort());
+      res.set('Cache-Control', 'no-store');
+      const incident = await liveQuery.incident(organizationId, projectId, String(req.params.id));
+      if (!stop.signal.aborted) {
+        const data = await askCopilot(organizationId, incident, question, stop.signal, evidenceOnly,user.id);
+        if (!stop.signal.aborted) res.json({ data });
+      }
     }) as RequestHandler,
     incident: (async (req, res) => {
       const { organizationId } = orgContext(req);

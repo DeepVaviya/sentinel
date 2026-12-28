@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { features, names, modelVersion, predict, validateModel } from '../src/index.js';
-import { challengeDesign, challengeSchema, design, schema } from './design.js';
+import { customDesigns, design, schema } from './design.js';
 
 export const root = fileURLToPath(new URL('../datasets/v1/', import.meta.url));
 export const model = validateModel(
@@ -20,16 +20,16 @@ const logistic = (x) => {
 };
 
 export function validateDataset(data) {
-  const challenge = data.schema === challengeSchema;
+  const custom = customDesigns.get(data.schema);
   if (
-    (challenge ? data.windowsPerRun !== 3 || data.repeats !== undefined : data.schema !== schema) ||
+    (custom ? data.windowsPerRun !== 3 || data.repeats !== undefined : data.schema !== schema) ||
     !['fixture', 'shopsphere'].includes(data.source) ||
     JSON.stringify(data.features) !== JSON.stringify(features) ||
     ![1, 3].includes(data.windowsPerRun) ||
     data.windowSeconds !== (data.windowsPerRun === 1 ? 2 : 4)
   )
     throw Error('Invalid dataset metadata');
-  const plan = challenge ? challengeDesign(data.seed) : design(data.seed, data.repeats);
+  const plan = custom ? custom(data.seed) : design(data.seed, data.repeats);
   const expected = new Map(plan.map((r) => [r.id, r]));
   for (const run of data.runs) {
     const spec = expected.get(run.id);

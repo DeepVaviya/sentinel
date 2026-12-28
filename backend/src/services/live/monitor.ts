@@ -1,4 +1,8 @@
-import { capture } from '../observability/evidence.js';
+import { binding } from '../observability/evidence.js';
+import { AnalysisJobs } from './analysis-jobs.js';
+import { assess, uncertain, type CatalogSamples } from './assessment.js';
+import { loadCatalogModel, type Classifier } from './catalog-model.js';
+import { initialAnalysis } from './diagnosis.js';
 import type { Types } from 'mongoose';
 import {
   LIVE_RULE_LABELS,
@@ -32,7 +36,8 @@ export function defaultThresholds(): LiveThresholds {
   };
 }
 
-interface WindowStats {
+interface WindowStats extends CatalogSamples {
+  cacheErrors?: number;
   httpAt?: number;
   systemAt?: number;
   queueAt?: Map<string, number>;
@@ -74,6 +79,7 @@ type ServiceLean = {
   name: string;
   status?: string | null;
   statusReason?: string | null;
+  assessment?: unknown;
   lastHeartbeatAt?: Date | null;
   lastTelemetryAt?: Date | null;
   db?: { state?: string | null; at?: Date | null } | null;
@@ -293,6 +299,9 @@ export interface LiveMonitorOptions {
 }
 
 export class LiveMonitor {
+  private readonly jobs: AnalysisJobs;
+  private model?: Classifier;
+  private loading?: Promise<void>;
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   private counters = new Map<string, { breaches: number; healthy: number }>();
@@ -301,12 +310,22 @@ export class LiveMonitor {
   private readonly clock: () => number;
 
   constructor(private readonly opts: LiveMonitorOptions) {
+    this.jobs = new AnalysisJobs(opts.realtime, opts.logger);
     this.thresholds = opts.thresholds ?? defaultThresholds();
     this.clock = opts.clock ?? Date.now;
   }
 
   start() {
     if (this.timer) return;
+    this.jobs.start();
+    if (process.env.SENTINEL_CATALOG_MODEL !== 'false') {
+      this.loading = loadCatalogModel()
+        .then((model) => {
+          this.model = model;
+          this.opts.logger.info({ engine: model.engine }, 'Catalog advisory model ready');
+        })
+        .catch(() => this.opts.logger.warn('Catalog model unavailable. Live rules remain active.'));
+    }
     this.timer = setInterval(() => void this.evaluate(), this.thresholds.evalIntervalMs);
     this.timer.unref();
   }
@@ -315,6 +334,10 @@ export class LiveMonitor {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.running?.catch(() => undefined);
+    await this.jobs.stop();
+    await this.loading;
+    await this.model?.close?.().catch(() => undefined);
+    this.model = undefined;
   }
 
   /** One evaluation pass over every monitored service. Concurrent calls share the running pass. */
@@ -333,7 +356,7 @@ export class LiveMonitor {
     const docs = await MetricRollup.find({
       res: '10s',
       bucket: { $gte: from, $lte: new Date(now) },
-      $or: [{ kind: { $in: ['http', 'db', 'system'] }, key: '_total' }, { kind: 'queue' }],
+      $or: [{ kind: { $in: ['http', 'db', 'system', 'cache'] }, key: '_total' }, { kind: 'queue' }],
     })
       .select('project environment service kind key bucket c sum min max h v g m')
       .sort({ bucket: 1 })
@@ -350,7 +373,15 @@ export class LiveMonitor {
       >();
     const groups = new Map<
       string,
-      { http: Agg; db: Agg; sys: Agg; queueAt: Map<string, number>; queues: Map<string, number[]> }
+      {
+        http: Agg;
+        db: Agg;
+        sys: Agg;
+        cache: Agg;
+        cpuHistory: NonNullable<CatalogSamples['cpuHistory']>;
+        queueAt: Map<string, number>;
+        queues: Map<string, number[]>;
+      }
     >();
     for (const d of docs) {
       const k = `${d.project.toString()}|${d.environment}|${d.service}`;
@@ -358,12 +389,23 @@ export class LiveMonitor {
       if (!g)
         groups.set(
           k,
-          (g = { http: new Agg(), db: new Agg(), sys: new Agg(), queueAt: new Map(), queues: new Map() }),
+          (g = {
+            http: new Agg(),
+            db: new Agg(),
+            sys: new Agg(),
+            cache: new Agg(),
+            cpuHistory: [],
+            queueAt: new Map(),
+            queues: new Map(),
+          }),
         );
       if (d.kind === 'http') g.http.add(d);
       else if (d.kind === 'db') g.db.add(d);
-      else if (d.kind === 'system') g.sys.add(d);
-      else if (d.kind === 'queue') {
+      else if (d.kind === 'cache') g.cache.add(d);
+      else if (d.kind === 'system') {
+        g.sys.add(d);
+        if (d.v?.n && d.m?.sampleAt) g.cpuHistory.push({ at: d.m.sampleAt, cpu: (d.v.cpu ?? 0) / d.v.n });
+      } else if (d.kind === 'queue') {
         g.queueAt.set(d.key, d.m?.sampleAt ?? d.bucket.getTime());
         if (!g.queues.has(d.key)) g.queues.set(d.key, []);
         g.queues.get(d.key)!.push(Number(d.g?.waiting ?? 0));
@@ -380,6 +422,12 @@ export class LiveMonitor {
         errors5xx: g.http.val('s5'),
         p95Ms: g.http.latency().p95Ms,
         dbOps: g.db.c,
+        dbMean: g.db.c ? g.db.sum / g.db.c : undefined,
+        cpuHistory: g.cpuHistory.slice(-3),
+        hits: g.cache.val('hits'),
+        misses: g.cache.val('misses'),
+        cacheAt: g.cache.m.sampleAt,
+        cacheErrors: g.cache.val('err'),
         dbErrors: g.db.val('err'),
         dbAt: g.db.m.sampleAt,
         dbP95Ms: g.db.latency().p95Ms,
@@ -397,7 +445,7 @@ export class LiveMonitor {
     const [services, stats, open, recent] = await Promise.all([
       MonitoredService.find()
         .select(
-          'organization project environment name version status statusReason lastHeartbeatAt lastTelemetryAt db cache probe',
+          'organization project environment name version status statusReason lastHeartbeatAt lastTelemetryAt db cache probe assessment',
         )
         .lean<ServiceLean[]>(),
       this.windowStats(now),
@@ -416,18 +464,38 @@ export class LiveMonitor {
     const openByKey = new Map(open.map((i) => [`${i.project.toString()}|${i.dedupeKey}`, i]));
     const seen = new Set<string>();
 
+    const boundProject = binding();
     for (const s of services) {
       const pid = s.project.toString();
       const w = stats.get(`${pid}|${s.environment}|${s.name}`);
 
       const { status, reason } = computeStatus(s, w, this.thresholds, now);
-      if (status !== s.status || reason !== s.statusReason) {
+      const observations = observe(s, w, this.thresholds, now);
+      const issues = dependencyIssues(s, this.thresholds, now);
+      const catalog = s.name === 'shopsphere-product-service' && pid === boundProject;
+      const breach = observations.find((o) => o.verdict === 'breach');
+      const conflict =
+        issues[0] ?? (breach ? LIVE_RULE_LABELS[breach.rule] : status !== 'HEALTHY' ? reason : undefined);
+      const assessment = catalog
+        ? status === 'OFFLINE'
+          ? uncertain(now, 'Service offline.')
+          : await assess(
+              this.model,
+              w,
+              now,
+              Math.min(this.thresholds.windowMs, this.thresholds.offlineAfterMs),
+              conflict,
+            )
+        : undefined;
+      if (status !== s.status || reason !== s.statusReason || assessment || s.assessment) {
         await MonitoredService.updateOne(
           { _id: s._id },
           {
+            ...(!assessment && s.assessment ? { $unset: { assessment: 1 } } : {}),
             $set: {
               status,
               statusReason: reason,
+              ...(assessment ? { assessment } : {}),
               ...(status !== s.status ? { statusChangedAt: new Date(now) } : {}),
             },
           },
@@ -443,7 +511,6 @@ export class LiveMonitor {
         }
       }
 
-      const observations = observe(s, w, this.thresholds, now);
       if (status !== 'OFFLINE' && status !== 'UNKNOWN' && !w && s.probe?.at)
         observations.push({
           rule: 'slow_db',
@@ -568,6 +635,18 @@ export class LiveMonitor {
         const cooling = now - (this.lastResolved.get(ck) ?? -Infinity) < this.thresholds.rules.cooldownMs;
         if (c.breaches >= o.open && !cooling) {
           try {
+            const analysis = initialAnalysis(
+              now,
+              o,
+              issues,
+              w?.dbErrors ?? 0,
+              w?.cacheErrors ?? 0,
+              assessment,
+            );
+            if (pid !== boundProject) {
+              analysis.state = 'limited';
+              analysis.note = 'Trace source unbound. Showing local rule evidence.';
+            }
             const created = await LiveIncident.create({
               organization: s.organization,
               project: s.project,
@@ -581,6 +660,8 @@ export class LiveMonitor {
               status: 'open',
               source: 'LIVE',
               detectionMethod: 'RULE_BASED',
+              analysis,
+              analysisVersion: s.version ?? '',
               openedAt: new Date(now),
               threshold: o.threshold,
               unit: o.unit,
@@ -602,9 +683,7 @@ export class LiveMonitor {
                 },
               ],
             });
-            void capture(String(created._id), pid, s.name, s.version ?? '', s.environment, now).catch(() =>
-              this.opts.logger.warn({ projectId: pid }, 'Incident context unavailable'),
-            );
+            if (analysis.state === 'pending') this.jobs.wake();
             this.opts.realtime.toProject(pid, 'live:incident', toLiveIncidentDTO(created));
             this.opts.logger.warn(
               { projectId: pid, service: s.name, rule: o.rule, value: o.value },

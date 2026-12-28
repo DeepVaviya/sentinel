@@ -184,6 +184,10 @@ How incidents open and close:
 - Journey spans are sampled per process (`SENTINEL_SPAN_SAMPLE_RATE`). With a rate below 1, a journey can have gaps.
 - [Phase 4 API and signal ownership](observability/ARCHITECTURE.md) adds optional correlated evidence to live incidents. Live recovery stays manual.
 
+## Interpreting incident evidence
+
+The opening and resolution timestamps describe the incident lifecycle. Peak and last readings describe the monitored rule. A resolved incident records sustained healthy evidence, but its historical readings do not establish current service health. Check Services for current health.
+
 ## Reading current health
 
 The historical chart range is independent from the evaluation window (default 60 s, checked every 15 s, offline after 45 s). DB and Redis connection events are flushed when idle. ShopSphere services issue a MongoDB ping every 10 s when monitoring is enabled, with a 1 s driver timeout. These measurements never inflate business operation counts. The gateway samples the order service's shared MongoDB and Redis readiness every 15 s. A dependency failure degrades current health without opening extra incidents. At low volume, at least three 5xx failures and a failure rate of at least 50% (or the configured degradation rate, if higher) degrade the service. Smaller ambiguous failures show UNKNOWN. Normal incident opening thresholds are unchanged.

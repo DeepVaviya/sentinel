@@ -24,6 +24,39 @@ const challengeProfiles = [
   { fault: 'cache-ttl', label: 3, level: 'high', ttlSeconds: 1 },
 ];
 
+export const expandedSchema = 'shopsphere-catalog-expanded-v1';
+const expandedProfiles = [
+  ...challengeProfiles,
+  { fault: 'slow-query', label: 1, level: 'mild', queryDelayMs: 30 },
+  { fault: 'slow-query', label: 1, level: 'moderate', queryDelayMs: 65 },
+  { fault: 'cpu-burn', label: 2, level: 'mild', cpuPercent: 15 },
+  { fault: 'cpu-burn', label: 2, level: 'moderate', cpuPercent: 28 },
+  { fault: 'cache-ttl', label: 3, level: 'moderate', ttlSeconds: 2 },
+];
+
+// Preassign entire runs. The 45 ms and 20% cases stay unseen during fitting.
+export function expandedDesign(seed) {
+  const random = seededRandom(seed);
+  const runs = [];
+  for (const visitsPerSecond of [2, 3, 5, 6]) {
+    for (const profile of expandedProfiles) {
+      if (profile.level === 'high' && ![3, 5].includes(visitsPerSecond)) continue;
+      const healthy = profile.label === 0;
+      for (let repeat = 1; repeat <= (healthy ? 3 : 1); repeat++) {
+        const train = healthy ? repeat < 3 : ['mild', 'moderate'].includes(profile.level);
+        runs.push({
+          ...profile,
+          visitsPerSecond,
+          repeat,
+          split: train ? 'train' : 'test',
+          id: ['expanded', profile.fault, profile.level, visitsPerSecond, repeat].join('-'),
+        });
+      }
+    }
+  }
+  return shuffle(runs, random);
+}
+
 function seededRandom(seed) {
   if (!Number.isSafeInteger(seed) || seed < 1 || seed >= 2147483647)
     throw Error('Use an integer seed from 1 to 2147483646');
@@ -37,6 +70,35 @@ function shuffle(runs, random) {
   }
   return runs;
 }
+
+// Add normal traffic for training and reserve new healthy and fault runs for testing.
+// The additional 4 visits/s rate covers the gap between the two original workloads.
+export const calibrationSchema = 'shopsphere-catalog-calibration-v1';
+export function calibrationDesign(seed) {
+  const runs = [];
+  for (const visitsPerSecond of [2, 3, 4, 5, 6]) {
+    for (const profile of challengeProfiles) {
+      const healthy = profile.label === 0;
+      if (!healthy && visitsPerSecond === 4) continue;
+      for (let repeat = 1; repeat <= (healthy ? 5 : 1); repeat++) {
+        runs.push({
+          ...profile,
+          visitsPerSecond,
+          repeat,
+          split: healthy && repeat <= 2 ? 'train' : 'test',
+          id: ['calibration', profile.fault, profile.level, visitsPerSecond, repeat].join('-'),
+        });
+      }
+    }
+  }
+  return shuffle(runs, seededRandom(seed));
+}
+
+export const customDesigns = new Map([
+  [challengeSchema, challengeDesign],
+  [expandedSchema, expandedDesign],
+  [calibrationSchema, calibrationDesign],
+]);
 
 export function challengeDesign(seed) {
   const random = seededRandom(seed);
@@ -77,8 +139,16 @@ export function design(seed, repeats = 2) {
 // CPU work is bounded to 13 ms per 20 ms tick in this standalone process.
 // Timers, TTL and delay cannot survive a run or affect another service instance.
 const normal = { namespace: 'preflight', ttlSeconds: 60, queryDelayMs: 0 };
-export function switches(challenge = false) {
-  const allowed = challenge ? challengeProfiles : profiles;
+export function switches(mode = schema) {
+  // Preserve the original boolean challenge switch for existing experiment callers.
+  if (typeof mode === 'boolean') mode = mode ? challengeSchema : schema;
+  const allowed = new Map([
+    [schema, profiles],
+    [challengeSchema, challengeProfiles],
+    [calibrationSchema, challengeProfiles],
+    [expandedSchema, expandedProfiles],
+  ]).get(mode);
+  if (!allowed) throw Error('Invalid experiment schema');
   let current = normal;
   return {
     read: () => current,
@@ -112,7 +182,7 @@ export function switches(challenge = false) {
 
 const round = (n) => Number(n.toFixed(3));
 export async function measure(visit, rate, seconds, signal) {
-  if (![2, 3, 5, 6].includes(rate) || ![2, 4].includes(seconds)) throw Error('Invalid traffic bounds');
+  if (![2, 3, 4, 5, 6].includes(rate) || ![2, 4].includes(seconds)) throw Error('Invalid traffic bounds');
   const start = performance.now(),
     cpu = process.threadCpuUsage();
   const pending = new Set(),

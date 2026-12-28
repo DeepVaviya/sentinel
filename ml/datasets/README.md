@@ -54,6 +54,20 @@ Each completed experiment writes a new ignored directory under `ml/datasets/v1/<
 
 One complete repetition per traffic and fault combination is held out. No window from that run enters training. The training partition is reserved for future work. Evaluation uses only held-out features and labels, with no fitting. The fixed rule chooses the largest normalized breach of 100 ms, 50% CPU or 45% cache misses, otherwise healthy. The classifier uses the existing versioned logistic weights. Reports show per-class recall, raw and balanced accuracy and confusion matrices with actual classes in rows. Labels describe injected conditions, which can be weaker than the detection thresholds. Fixture or quick scores do not establish real-world performance.
 
+## Phase 6C expanded matrix
+
+Run `node ml/experiments/run.js --expanded --seed 60626` with ShopSphere MongoDB and Redis available. Add `--plan` to inspect the schedule without connecting. The expanded design fixes the repetition count and window length. It rejects `--quick`, `--challenge` and `--repeats`. Only complete, measured ShopSphere matrices without skipped visits are eligible for the expanded notebook.
+
+Each run records three consecutive four-second windows. Assignments are fixed before shuffling. Each rate uses separate cache namespaces.
+
+| Scope | Visits/s | Healthy runs per rate | Query delay | CPU duty | Cache TTL |
+|---|---|---:|---|---|---|
+| Train | 2, 3, 5, 6 | 2 | 30 and 65 ms | 15% and 28% | 2 s |
+| Test | 2, 3, 5, 6 | 1 | 45 ms | 20% | 3 s |
+| Additional test | 3, 5 | 0 | 200 ms | 50% | 1 s |
+
+The 28 new training runs join just the original pilot's 14 training runs. All 22 test runs are new. The evaluation covers 66 windows across those 22 runs. Since consecutive windows correlate, treat the runs as the independent units. The plan targets 2,400 measured visits plus warm-ups. Keep results in the ignored dataset directory.
+
 ## Combined verification with Phase 4
 
 1. Run the Phase 4 live checks first. Verify session recovery without losing filters, map reset and refreshed selections, checkout focus, service-scoped sorting, SLO counts and Collector health. Restore each stopped component before the next test.

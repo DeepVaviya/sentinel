@@ -91,6 +91,18 @@ export function createApiRouter(services: Services): Router {
   router.get('/monitoring/requests/:correlationId', requirePermission('project:read'), live.journey);
   router.get('/monitoring/incidents', requirePermission('incident:read'), live.incidents);
   router.get('/monitoring/incidents/:id', requirePermission('incident:read'), live.incident);
+  router.get('/monitoring/incidents/:id/investigation', requirePermission('incident:read'), live.investigation);
+  router.get('/monitoring/incidents/:id/dashboard', requirePermission('incident:read'), live.dashboard);
+  router.post('/monitoring/incidents/:id/copilot', requirePermission('incident:read'), rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: req => req.auth!.user.id,
+    handler: (req,res) => res.status(429).json({
+      error: {code:'RATE_LIMITED', message:'Please wait a minute before asking again.',requestId:String(req.id)}
+    }),
+  }), live.copilot);
   router.get('/monitoring/environments', requirePermission('project:read'), live.environments);
   router.get('/monitoring/thresholds', requirePermission('project:read'), live.thresholds);
 

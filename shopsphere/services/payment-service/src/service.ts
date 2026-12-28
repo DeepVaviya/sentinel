@@ -203,13 +203,22 @@ export function createPaymentService(config: ShopConfig, opts: { logger?: Logger
         }
         const processingMs = Math.round(performance.now() - started);
         // Conditional: if the caller gave up and voided meanwhile, the void wins.
-        const final =
-          (await move({ _id: created._id }, ['processing'], status, failureReason ?? `Simulated ${status}`, {
+        const transitioned =
+          await move({ _id: created._id }, ['processing'], status, failureReason ?? `Simulated ${status}`, {
             failureReason,
             processingMs,
-          })) ?? (await Payment.findById(created._id).lean<PaymentLean>());
+          });
+        const final = transitioned ?? (await Payment.findById(created._id).lean<PaymentLean>());
         if (!final) throw notFound('Payment');
 
+        // Only the winning transition emits a marker. No order, amount or payment details.
+        if (transitioned && (status === 'failed' || status === 'timeout')) {
+          try {
+            metrics.sentinel?.log('warn', 'ShopSphere simulated payment ' + status);
+          } catch {
+            // Monitoring must never change the payment response.
+          }
+        }
         metrics.inc('payments_total', { method: input.method, outcome: final.status });
         metrics.observe(
           'payment_processing_ms',

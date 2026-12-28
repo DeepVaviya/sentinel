@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createClient } from '@sentinel-ai/sdk';
 import {
   newAdmin,
   newShopper,
@@ -82,6 +83,30 @@ describe('checkout', () => {
     expect(r.body.order.payment.lastFailureReason).toMatch(/declined/i);
     expect(await productState(stack, p[0]!.id)).toEqual(before);
     expect((await s.get('/api/cart')).body.items).toHaveLength(1);
+  });
+
+  it('emits one anonymous failure marker and tolerates a broken monitor without changing the payment', async () => {
+    const metrics = stack.services.payment.metrics;
+    const previous = metrics.sentinel;
+    const client = createClient({ enabled: false, serviceName: 'shopsphere-payment-service' });
+    const log = vi.spyOn(client, 'log').mockImplementation((_level, message) => {
+      if (message.startsWith('ShopSphere simulated payment')) throw Error('Monitoring offline');
+    });
+    const before = await productState(stack, p[0]!.id);
+    const { s, addressId } = await shopperWithCart(1);
+    metrics.sentinel = client;
+    try {
+      const r = await s.checkout(addressId, 'card', 'decline');
+      expect(r.status).toBe(201);
+      expect(r.body.order.payment.status).toBe('failed');
+      expect(
+        log.mock.calls.filter(([, message]) => message.startsWith('ShopSphere simulated payment')),
+      ).toEqual([['warn', 'ShopSphere simulated payment failed']]);
+      expect(await productState(stack, p[0]!.id)).toEqual(before);
+    } finally {
+      metrics.sentinel = previous;
+      log.mockRestore();
+    }
   });
 
   it('handles a gateway timeout and lets the customer retry with another method', async () => {

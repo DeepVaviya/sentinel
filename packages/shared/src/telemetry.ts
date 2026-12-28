@@ -381,6 +381,7 @@ export interface MonitoredServiceDTO {
   version: string;
   status: ServiceStatus;
   statusReason: string;
+  assessment?: LiveAssessment;
   statusChangedAt: string | null;
   firstSeenAt: string;
   lastHeartbeatAt: string | null;
@@ -632,7 +633,26 @@ export interface RecentJourneyDTO {
   outcome: 'ok' | 'error';
 }
 
+export interface LiveAssessment {
+  at: string;
+  engine: 'onnxruntime' | 'portable' | 'rules';
+  label: 'Healthy' | 'Database slowdown' | 'CPU pressure' | 'Cache misses' | 'Unknown';
+  reason: string;
+  confidence?: number;
+  inputs?: [number, number, number];
+}
+
+export interface IncidentAnalysis {
+  state: 'pending' | 'complete' | 'limited';
+  at: string;
+  assessment?: LiveAssessment;
+  causes: Array<{ target: string; evidence: string[]; action: string; priority: number }>;
+  traceCount: number;
+  note: string;
+}
+
 export interface LiveIncidentDTO {
+  analysis?: IncidentAnalysis;
   id: string;
   projectId: string;
   source: 'LIVE';
@@ -654,6 +674,28 @@ export interface LiveIncidentDTO {
   recovery?: { healthy: number; required: number; state: string; reason: string };
   evidence: Array<{ ts: string; value: number; samples: number }>;
   timeline: Array<{ ts: string; type: 'opened' | 'updated' | 'resolved'; message: string }>;
+}
+
+export const copilotQuestionSchema = z.object({
+  projectId: liveQuerySchema.shape.projectId,
+  question: z.string().trim().min(3).max(500),
+  evidenceOnly: z.boolean().optional(),
+}).strict();
+
+export interface CopilotSource {
+  id: number;
+  kind: 'incident' | 'timeline' | 'traces' | 'logs' | 'hypothesis' | 'runbook' | 'docs';
+  title: string;
+  text: string;
+}
+
+export interface CopilotReply {
+  incidentId: string;
+  asOf: string;
+  sources: CopilotSource[];
+  highlight: CopilotSource;
+  suggestion: { text: string; citations: number[]; model: string } | null;
+  fallback?: 'disabled' | 'busy' | 'timeout' | 'unavailable' | 'unsupported';
 }
 
 export interface LiveThresholdsDTO {
