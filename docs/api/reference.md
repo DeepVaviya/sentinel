@@ -1,5 +1,16 @@
 # API reference (v1)
 
+## Incident Copilot
+
+Both read endpoints below require the session, organization and `incident:read` permission. Each verifies `projectId` and derives the environment from the live incident. Responses use `Cache-Control: no-store`.
+
+- `GET /api/v1/monitoring/incidents/:id/investigation?projectId=…` returns the observation window, bounded replay events, earlier resolutions, nearby incidents, diagnostic signals and aggregate impact. Missing coverage yields nullable counts.
+- `GET /api/v1/monitoring/incidents/:id/dashboard?projectId=…&metric=p95&range=1h` returns service rankings and advisory projections. Metrics are p50, p95, p99, db, requests, errors and cpu. Ranges are 5m, 15m, 1h, 6h and 24h.
+
+`POST /api/v1/monitoring/incidents/:id/copilot` requires an authenticated organization member with `incident:read` and the standard CSRF header. The JSON body contains `projectId`, `question` (3–500 characters after trimming) and optional `evidenceOnly`. Set it to true to skip generation. A request with generation enabled retrieves its own scoped evidence. The per-user limit is 10 requests per minute, including previews.
+
+The no-store response wraps `CopilotReply` in `data`. It includes `incidentId`, `asOf`, a highlighted excerpt, numbered `sources` and a nullable `suggestion` with model, text and citation IDs. An unavailable, busy, disabled, timed-out or unsupported model returns evidence with a fallback reason. IDs apply only to the sources in that reply. Other tenants' records and project mismatches return 404.
+
 > This is the Sentinel API. ShopSphere (Phase 2) has its own API behind its gateway on port 5000: see [shopsphere/docs/api.md](../../shopsphere/docs/api.md).
 
 Base URL: `/api/v1`. JSON only. Cookies: `sentinel_session` (HttpOnly) and `sentinel_csrf` (readable).

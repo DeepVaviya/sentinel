@@ -197,3 +197,11 @@ The measured Phase 6C Extra Trees candidate correctly classified 62 of 66 held-o
 ## 17. Phase 7 incident analysis
 
 The [live advisory path](docs/phase-7.md) uses the reviewed Phase 6D Random Forest in `ml/models/catalog-v1.onnx`. The simulation still uses `ml/models/model.json`. Only the bound ShopSphere product service has an eligible feature set. Incident decisions remain rule-based. The live incident stores opening evidence and optional analysis. The worker can enrich an already resolved record without changing its status or timeline. Redis jobs carry scoped identifiers only. Versioned model updates require fresh validation and a matching digest and calibration policy. There is no automatic remediation.
+
+## 18. Phase 8 incident Copilot
+
+The [read-only Copilot](docs/phase-8.md) at `/live/copilot` uses session-authenticated live incidents, sampled trace summaries, projected log counts, reviewed documentation and runbooks. Retrieval works independently of the optional local Qwen 2.5 1.5B generation step. The UI retains the cited evidence alongside model suggestions. Validated interpretations may be reused for two minutes within the same user, organization, project, incident, question and source snapshot. No migrations, new credentials or recovery actions are required.
+
+## 19. Phase 8.5 investigations
+
+The [investigation workspace](docs/phase-8.5.md) adds six-question local context, replay from incident evidence and paired request spans, prior matching resolutions, ShopSphere payment failure markers, sampled checkout exposure estimates, minute-rollup comparisons and local postmortem drafts. The dashboard warning is a short linear projection with freshness and sample guards. It has no authority over incident state. Work stays on the existing authenticated live APIs. Simulation and automatic remediation remain separate.

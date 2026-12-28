@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/feedback';
 import { Select } from '@/components/ui/input';
+import { LinkButton } from '@/components/ui/link-button';
 import { PageHeader } from '@/components/ui/page-header';
 import { LiveBadge, LiveGuard, StaleBanner } from '@/features/live/common';
 import { useLiveFilters, useLiveStream } from '@/hooks/use-live';
@@ -118,6 +119,7 @@ export default function LiveIncidentsPage() {
                     {i.threshold} {i.unit}
                   </p>
                   {i.analysis && <CauseRanking analysis={i.analysis} />}
+                  <LinkButton to={`/live/copilot?incident=${i.id}`} size="sm" variant="outline" className="my-2">Ask Copilot</LinkButton>
                   <Evidence projectId={project?.id} id={i.id} service={i.service} opened={i.openedAt} />
                   <EChart
                     className="h-36"

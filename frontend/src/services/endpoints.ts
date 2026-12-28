@@ -23,6 +23,10 @@ import type {
   LiveEnvironment,
   LiveErrorsDTO,
   LiveIncidentDTO,
+  CopilotReply,
+  InvestigationDTO,
+  IncidentDashboard,
+  DashboardMetric,
   LiveMetricsDTO,
   LiveOverviewDTO,
   LiveQueuesDTO,
@@ -72,6 +76,13 @@ export const liveEndpoints = {
     api<RequestJourneyDTO>(`/monitoring/requests/${encodeURIComponent(correlationId)}`, { query: { projectId } }),
   incidents: (projectId: string, status?: 'open' | 'resolved') =>
     api<LiveIncidentDTO[]>('/monitoring/incidents', { query: { projectId, status } }),
+  incident:(projectId:string,id:string)=>api<LiveIncidentDTO>(`/monitoring/incidents/${id}`,{query:{projectId}}),
+  investigation:(projectId:string,id:string)=>api<InvestigationDTO>(`/monitoring/incidents/${id}/investigation`,{query:{projectId}}),
+  dashboard:(projectId:string,id:string,metric:DashboardMetric,range:LiveRange)=>api<IncidentDashboard>(`/monitoring/incidents/${id}/dashboard`,{query:{projectId,metric,range}}),
+  askCopilot: (projectId: string, incidentId: string, question: string, signal: AbortSignal, evidenceOnly = false) =>
+    api<CopilotReply>(`/monitoring/incidents/${incidentId}/copilot`, {
+      method: 'POST', body: {projectId, question, evidenceOnly}, signal,
+    }),
   thresholds: () => api<LiveThresholdsDTO>('/monitoring/thresholds'),
   keys: (projectId: string) => api<IngestionKeyDTO[]>(`/projects/${projectId}/ingestion-keys`),
   createKey: (projectId: string, name: string) =>

@@ -676,6 +676,28 @@ export interface LiveIncidentDTO {
   timeline: Array<{ ts: string; type: 'opened' | 'updated' | 'resolved'; message: string }>;
 }
 
+export const copilotQuestionSchema = z.object({
+  projectId: liveQuerySchema.shape.projectId,
+  question: z.string().trim().min(3).max(500),
+  evidenceOnly: z.boolean().optional(),
+}).strict();
+
+export interface CopilotSource {
+  id: number;
+  kind: 'incident' | 'timeline' | 'traces' | 'logs' | 'hypothesis' | 'runbook' | 'docs';
+  title: string;
+  text: string;
+}
+
+export interface CopilotReply {
+  incidentId: string;
+  asOf: string;
+  sources: CopilotSource[];
+  highlight: CopilotSource;
+  suggestion: { text: string; citations: number[]; model: string } | null;
+  fallback?: 'disabled' | 'busy' | 'timeout' | 'unavailable' | 'unsupported';
+}
+
 export interface LiveThresholdsDTO {
   offlineAfterMs: number;
   evalIntervalMs: number;

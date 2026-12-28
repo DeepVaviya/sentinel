@@ -105,13 +105,17 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
 
 - Implemented advisory inference for the bound ShopSphere catalog using the Phase 6D ONNX export, a portable evaluator and rule fallback.
 - Added evidence-ranked causes, directional trace analysis and durable background enrichment through BullMQ and Redis. See [verification notes](docs/phase-7.md).
-- Remaining validation includes independent traffic for the temporal review rule and a live browser exercise of the new panels. The separate SDK performance target remains open.
+- The browser check confirmed a MongoDB incident, 20 matching traces and recovery after four healthy evaluations. Independent temporal validation, healthy-cache calibration and the SDK performance target remain open.
 
-## Phase 8: AI Copilot and RAG ⬜
+## Phase 8: AI Copilot and RAG (in validation)
 
-- Local LLM (no paid API) answering questions about an incident
-- Retrieval over incident timelines, runbooks and docs, with citations to evidence
-- Clear separation between model output and confirmed facts
+- Implemented scoped live incident retrieval with numbered sources, runbooks and documentation. Recorded facts, ranked leads and optional local Qwen interpretations are labeled separately.
+- CPU testing of Qwen 2.5 1.5B on one resolved incident yielded three accepted explanations for four prompts. Continue testing across services and incident types. Evidence retrieval remains the default. See [Phase 8](docs/phase-8.md).
+
+## Phase 8.5: Live investigations (in validation)
+
+- Added incident follow-ups, replay, earlier resolutions, evidence explanations, sampled impact, natural-language comparison charts and local report drafts. See [Phase 8.5](docs/phase-8.5.md).
+- The next-minute trend projection is advisory. Measure predictive accuracy and payment marker coverage on additional live sessions before relying on them.
 
 ## Phase 9: Controlled recovery automation ⬜
 

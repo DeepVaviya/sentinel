@@ -25,6 +25,7 @@ const LiveCacheQueuesPage = lazy(() => import('@/pages/live/cache-queues-page'))
 const LiveErrorsPage = lazy(() => import('@/pages/live/errors-page'));
 const LiveJourneyPage = lazy(() => import('@/pages/live/request-journey-page'));
 const LiveIncidentsPage = lazy(() => import('@/pages/live/live-incidents-page'));
+const CopilotPage = lazy(() => import('@/pages/live/copilot-page'));
 const LiveIntegrationsPage = lazy(() => import('@/pages/live/integrations-page'));
 
 const router = createBrowserRouter([
@@ -74,6 +75,7 @@ const router = createBrowserRouter([
       { path: 'live/errors', element: <LiveErrorsPage /> },
       { path: 'live/requests', element: <LiveJourneyPage /> },
       { path: 'live/incidents', element: <LiveIncidentsPage /> },
+      { path: 'live/copilot', element: <CopilotPage /> },
       { path: 'live/integrations', element: <LiveIntegrationsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

@@ -43,6 +43,7 @@ const LIVE_SECTION_LABELS: Record<string, string> = {
   requests: 'Request Journey',
   observability: 'Observability',
   incidents: 'Live Incidents',
+  copilot: 'AI Copilot',
   integrations: 'SDK Integrations',
 };
 
