@@ -2,6 +2,9 @@ import type { InvestigationDTO, LiveIncidentDTO } from '@sentinel/shared';
 import { LIVE_RULE_LABELS, type LiveRule } from '@sentinel/shared';
 import { LiveIncident, MetricRollup, RequestSpan, TelemetryError } from '../../models/index.js';
 
+import { linked } from '../recovery/store.js';
+import { recommend } from '../recovery/registry.js';
+
 type Event = InvestigationDTO['events'][number];
 type Span = {
   service: string;
@@ -198,6 +201,50 @@ export async function investigate(
   for (const sample of i.evidence)
     if (sample.ts !== i.openedAt && sample.ts !== i.resolvedAt)
       push(sample.ts, 'reading', sample.value + ' ' + i.unit + ' · ' + sample.samples + ' samples');
+
+  const runs = await linked(organization, i.projectId, i.id).catch(() => null);
+  const plan = recommend(i, runs ?? []);
+  const lab = [
+    'Live service · manual review. ' + plan.manual,
+    ...plan.options.map(
+      (o) =>
+        'Suggested rehearsal · ' +
+        o.action.title +
+        ' (' +
+        o.action.risk +
+        ' risk). Verify ' +
+        o.action.check +
+        '.',
+    ),
+  ];
+  if (!runs) lab.push('Lab history unavailable.');
+  for (const r of runs ?? []) {
+    lab.push(
+      'Run ' +
+        r.id +
+        ' · ' +
+        r.action.title +
+        ' · ' +
+        r.state +
+        (r.finished ? ' · ' + Math.round((r.finished - r.detected) / 1000) + ' s' : ''),
+    );
+    for (const e of r.events) {
+      const s = e.sample;
+      const line =
+        e.state +
+        ' · ' +
+        e.role +
+        ' · ' +
+        e.message +
+        (s ? ' · p95 ' + s.p95 + ' ms, HTTP errors ' + s.errorPct + '%, queue ' + s.queue : '');
+      push(new Date(e.at).toISOString(), 'lab', line, r.action.target);
+    }
+    lab.push(
+      r.state === 'SUCCEEDED'
+        ? 'Lesson · Recheck the original live rule separately before declaring recovery.'
+        : 'Follow-up · Check the last successful probe and review any reverted configuration before repeating.',
+    );
+  }
   const seen = new Set<string>();
   for (const s of observed) {
     if (!failed(s) || seen.has(s.service) || seen.size >= 20) continue;
@@ -261,6 +308,7 @@ export async function investigate(
   if (logs === null || rollups === null)
     signals.push({ type: 'limit', text: 'A supporting log or metric lookup was unavailable.' });
   return {
+    lab,
     id: i.id,
     asOf: new Date(now).toISOString(),
     from: from.toISOString(),

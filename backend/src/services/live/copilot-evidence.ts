@@ -4,6 +4,8 @@ import type { CopilotSource, LiveIncidentDTO } from '@sentinel/shared';
 import { REPO_ROOT } from '../../config/paths.js';
 import { TelemetryError } from '../../models/index.js';
 
+import { recommend } from '../recovery/registry.js';
+import { history, load } from '../recovery/store.js';
 type Excerpt = Omit<CopilotSource, 'id'>;
 const docs = ['incident-runbooks.md', 'live-monitoring.md', 'phase-7.md'] as const;
 
@@ -166,10 +168,71 @@ export async function retrieve(
       add('hypothesis', 'Catalog estimate at opening', a.assessment.label + '. ' + a.assessment.reason);
   }
   add('logs', 'Service log summary', logs);
+
+  if (
+    /fix|safest|approv|proposal|rollback|roll back|worked before|recovery fail|changed after|healthy now|actually healthy|recovery action/i.test(
+      question,
+    )
+  ) {
+    const rows = await load(organization, i.projectId)
+      .then((h) => history(h))
+      .catch(() => null);
+    const plan = recommend(i, rows ?? []);
+    const best = plan.options.find((o) => o.action.risk === 'low') ?? plan.options[0];
+    const run = rows?.find((r) => r.sourceId === i.id);
+    const reason = run?.events.find((e) => ['ROLLING_BACK', 'FAILED', 'EXPIRED'].includes(e.state));
+    const status = run
+      ? [
+          'Linked lab run ' + run.id + ' ' + run.state + '.',
+          run.action.title + '.',
+          reason?.message,
+          run.latest
+            ? 'Probe p95 ' +
+              run.baseline.p95 +
+              ' to ' +
+              run.latest.p95 +
+              ' ms, healthy evaluations ' +
+              run.healthy +
+              '/' +
+              run.action.required +
+              '.'
+            : 'No post-action measurement.',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : rows
+        ? 'No linked run in recent lab history.'
+        : 'Lab history unavailable.';
+    const advice =
+      best && i.status === 'open'
+        ? 'Proposed lab rehearsal only: ' +
+          best.action.title +
+          ' (' +
+          best.action.risk +
+          ' risk). Approval permits a separate execution step. ' +
+          best.action.check +
+          '. ' +
+          (best.attempts
+            ? best.successes + '/' + best.attempts + ' successful recent comparable lab runs.'
+            : 'Insufficient comparable outcomes.')
+        : 'Manual review only.';
+    add(
+      'runbook',
+      'Recovery Center · advisory',
+      status +
+        ' ' +
+        advice +
+        ' Live incident ' +
+        i.status +
+        '. Lab checks cannot establish current live health. ' +
+        plan.manual,
+    );
+  }
   sources.push(...references);
   // Keep the incident identity first, then prioritize the question's evidence.
   const tokens = words(question);
   const score = (s: Excerpt) =>
+    (s.title.startsWith('Recovery Center') ? 60 : 0) +
     overlap(tokens, s.title + ' ' + s.text) +
     (s.kind === 'timeline' && /recover|resolv|duration|how long|when|still open/i.test(question) ? 20 : 0) +
     (s.kind === 'runbook' && /check|prevent|next|fix/i.test(question) ? 10 : 0) +
@@ -188,6 +251,7 @@ export async function retrieve(
 export function highlight(i: LiveIncidentDTO, question: string, sources: CopilotSource[]) {
   const first = sources[0]!;
   const lead = sources[1] ?? first;
+  if (lead.title.startsWith('Recovery Center')) return lead;
   if (/peak|threshold|last reading|maximum/i.test(question)) return first;
   if (lead.kind === 'timeline' && i.resolvedAt && /recover|resolv|how long|duration/i.test(question)) {
     const duration = Math.round((Date.parse(i.resolvedAt) - Date.parse(i.openedAt)) / 1000);

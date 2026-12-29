@@ -170,6 +170,7 @@ export function DependencyGraph({ data, onShowAll }: { data: ObservabilityData; 
         >
           Show All Connections
         </button>
+        <Link to="/live/observability/infrastructure">Open 3D map</Link>
         <button onClick={() => zoom(Math.min(4, scale + 0.25))}>Zoom in</button>
         <button onClick={() => zoom(Math.max(0.5, scale - 0.25))}>Zoom out</button>
         <button onClick={fit}>Fit all</button>

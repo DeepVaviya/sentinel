@@ -5,7 +5,9 @@ import { connectWithRetry, disconnectDatabase } from './config/database.js';
 import { createApp } from './app.js';
 import { createServices } from './services/container.js';
 import { createSocketServer } from './sockets/index.js';
+import { installRedisAdapter } from './sockets/redis.js';
 
+import { startWorker } from './services/recovery/engine.js';
 async function main() {
   const services = createServices({ logger });
   await services.inference.load();
@@ -13,6 +15,11 @@ async function main() {
   const app = createApp(services);
   const httpServer = createServer(app);
   const io = createSocketServer(httpServer, services, logger);
+  if (env.socketRedisUrl) {
+    if (env.sessionSecretIsEphemeral) throw Error('Set a shared SESSION_SECRET for clustered sockets');
+    await installRedisAdapter(io, env.socketRedisUrl, env.socketPrefix, logger);
+    logger.info('Socket.IO Redis relay ready');
+  }
 
   if (env.sessionSecretIsEphemeral) {
     logger.warn(
@@ -20,11 +27,16 @@ async function main() {
     );
   }
 
+  let stopRecovery: (() => void) | undefined;
   const db = connectWithRetry(env.mongodbUri, logger, async () => {
     const interrupted = await services.simulations.markInterruptedSessions();
     if (interrupted)
       logger.info({ interrupted }, 'Marked simulations left running by a previous process as interrupted');
     services.live.start();
+    stopRecovery?.();
+    stopRecovery = startWorker(services.realtime, () =>
+      logger.warn('Recovery worker could not commit. Rechecking durable state.'),
+    );
   });
 
   httpServer.listen(env.port, env.host, () => {
@@ -50,6 +62,7 @@ async function main() {
     }, 10_000);
     force.unref();
     try {
+      stopRecovery?.();
       db.cancel();
       await services.simulations.shutdown();
       await services.live.stop();

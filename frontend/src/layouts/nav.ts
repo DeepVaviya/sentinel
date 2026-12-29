@@ -1,6 +1,7 @@
 import {
   Activity,
   Bot,
+  Boxes,
   BrainCircuit,
   Building,
   Database,
@@ -18,6 +19,7 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Siren,
   TriangleAlert,
   Waypoints,
@@ -41,6 +43,7 @@ export const SIMULATION_NAV: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/metrics', label: 'Simulated Metrics', icon: Gauge },
   { to: '/incidents', label: 'Incidents', icon: Siren },
+  { to: '/reports', label: 'Reports', icon: FileChartColumn },
   { to: '/simulation', label: 'Simulation Lab', icon: FlaskConical },
 ];
 
@@ -54,8 +57,10 @@ export const LIVE_NAV: NavItem[] = [
   { to: '/live/errors', label: 'Error Explorer', icon: TriangleAlert },
   { to: '/live/requests', label: 'Request Journey', icon: Route },
   { to: '/live/incidents', label: 'Live Incidents', icon: ShieldAlert },
+  { to: '/live/recovery', label: 'Recovery Center', icon: ShieldCheck },
   { to: '/live/copilot', label: 'AI Copilot', icon: Bot },
   { to: '/live/observability/traces', label: 'Trace Explorer', icon: Waypoints },
+  { to: '/live/observability/infrastructure', label: 'Infrastructure Map', icon: Boxes },
   { to: '/live/observability/dependencies', label: 'Dependency Map', icon: Network },
   { to: '/live/observability/logs', label: 'Log Explorer', icon: ScrollText },
   { to: '/live/observability/bottlenecks', label: 'Performance Analysis', icon: Activity },
@@ -68,7 +73,5 @@ export const SECONDARY_NAV: NavItem[] = [{ to: '/settings', label: 'Settings', i
 
 /** Shown greyed out with a "Planned" tag. They are not links: these features do not exist yet. */
 export const PLANNED_NAV: Array<{ label: string; icon: LucideIcon; phase: string }> = [
-  { label: 'Infrastructure Map', icon: Network, phase: 'Phase 10' },
-  { label: 'Reports', icon: FileChartColumn, phase: 'Phase 12' },
   { label: 'Organization', icon: Building, phase: 'Later' },
 ];

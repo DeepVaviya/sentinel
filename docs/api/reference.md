@@ -118,3 +118,27 @@ Server → client (live mode adds `live:telemetry` (throttled per service), `liv
 | `incident:created`, `incident:updated` | project ∪ org | `IncidentDTO`                      |
 | `incident:event`                       | project ∪ org | `IncidentEventDTO & { projectId }` |
 | `session:revoked`                      | session       | none (followed by disconnect)      |
+
+## Recovery Center · Phase 9
+
+Both routes use the existing session, active organization and project checks under `/api/v1`. Responses use the regular `data` envelope. All writes require the signed CSRF cookie and matching `X-CSRF-Token` header, a local caller, the enabled development API, and its pinned project. Send JSON with no extra fields. The API limits reads to 180 per user per minute and writes to 40, with a separate allowance for emergency stop.
+
+| Request | Result |
+| --- | --- |
+| `GET /recovery/:project` | Viewer or above. Returns revision, switches, recent policy changes, cooldown, registered actions, open live plans, up to 50 runs and sampled aggregate outcomes. |
+| `POST /recovery` | Validated command. Returns `{ "data": { "ok": true } }` on acceptance. Refetch status to observe completion. |
+| Socket event `recovery:changed` | Organization-scoped invalidation containing only `projectId`. |
+
+Every command includes `project` (24 lowercase hex characters), `revision` (the latest nonnegative integer) and `command`. Include the current UUID as `run` after start. The server selects the target and parameters. A stale revision, invalid transition, conflict or expired approval gives 409. Refetch before deciding what to do. Invalid parameters give 400, insufficient permissions 403, foreign resources 404, rate limits 429 and unavailable setup probes 503.
+
+| Command | Fields and authority |
+| --- | --- |
+| `start` | Developer+. Supply `fault` from the returned registry and optionally an open live `sourceId`. Omit `run`. Only this step creates the isolated fault. |
+| `dry-run`, `request` | Developer+. Preview the unchanged configuration, then request approval. |
+| `approve`, `reject` | Developer+ at low risk. Admin or owner at high risk. Optional `note` on approval, mandatory reason on rejection. Use letters and basic punctuation, up to 120 characters. Omit identifiers and sensitive content. |
+| `execute` | Same risk-specific minimum role. Requires the approved snapshot and queues work. |
+| `cancel` | Developer+. Cancels pending work or initiates rollback after a change. |
+| `stop`, `resume` | Admin or owner. Stop takes precedence over stale UI revisions. Resume requires a clear manual block and no ongoing rollback. |
+| `acknowledge` | Admin or owner. Include the blocked run ID, review note and operator-reported `outcome` of `restored` or `retired`. Does not resume execution. |
+
+A run progresses through RECOMMENDED, DRY_RUN, PENDING_APPROVAL, APPROVED, QUEUED, EXECUTING and VERIFYING. Verified work ends in SUCCEEDED. Other paths include REJECTED, CANCELLED, EXPIRED and FAILED. A changed fixture may enter ROLLING_BACK and then ROLLED_BACK or ROLLBACK_FAILED followed by MANUAL_INTERVENTION_REQUIRED. Lab success has no write path to a live incident.

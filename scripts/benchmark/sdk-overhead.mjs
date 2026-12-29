@@ -29,6 +29,10 @@ const SECONDS = arg('seconds', 10);
 const CONCURRENCY = arg('concurrency', 32);
 const ROUNDS = arg('rounds', 3);
 const RATE = arg('rate', 300);
+const steadyOnly = process.argv.includes('--steady-only');
+for (const [key, value] of Object.entries({ SECONDS, CONCURRENCY, ROUNDS, RATE })) {
+  if (!Number.isSafeInteger(value) || value < 1) throw Error(key + ' must be a positive integer');
+}
 const WARMUP_MS = 2000;
 
 /* ------------------------------------------------------------ stub collector (own process) */
@@ -223,11 +227,19 @@ async function compare(title, extraEnv, rate, second = 'enabled') {
   const off = [];
   const on = [];
   for (let i = 0; i < ROUNDS; i++) {
-    off.push(await run(`disabled #${i + 1}`, { BENCH_MODE: 'disabled', ...extraEnv }, 'ok', rate));
-    on.push(await run(`${second} #${i + 1}`, { BENCH_MODE: second, ...extraEnv }, 'ok', rate));
+    // Counterbalance order to avoid always measuring the SDK last.
+    const pair = [
+      [off, 'disabled'],
+      [on, second],
+    ];
+    for (const [results, mode] of i % 2 ? pair.reverse() : pair) {
+      results.push(await run(`${mode} #${i + 1}`, { BENCH_MODE: mode, ...extraEnv }, 'ok', rate));
+    }
   }
   const A = agg(off);
   const B = agg(on);
+  const errors = [...off, ...on].reduce((sum, r) => sum + r.transportErrors, 0);
+  if (errors) throw Error('Invalid comparison: ' + errors + ' transport errors');
   console.log(`\n### ${title}\n`);
   console.log(`| Metric | Disabled | ${second === 'enabled' ? 'Enabled' : 'Disabled (2nd)'} | Difference |`);
   console.log('|---|---|---|---|');
@@ -250,6 +262,13 @@ async function compare(title, extraEnv, rate, second = 'enabled') {
   const fin = (r) => r.final ?? r.sdk;
   const sent = on.reduce((s, r) => s + fin(r).sentEvents, 0);
   const received = on.reduce((s, r) => s + (r.collector?.events ?? 0), 0);
+  if (
+    !sent ||
+    sent !== received ||
+    on.some((r) => !r.final || fin(r).failedBatches || fin(r).droppedEvents || fin(r).buffered)
+  ) {
+    throw Error('Invalid comparison: incomplete SDK delivery or missing shutdown data');
+  }
   console.log(
     `\nDelivery (whole process life incl. warm-up and the shutdown flush): SDK accepted-by-collector ${sent} events in ${on.reduce((s, r) => s + fin(r).sentBatches, 0)} batches; collector counted ${received}; dropped ${on.reduce((s, r) => s + fin(r).droppedEvents, 0)}; failed batches ${on.reduce((s, r) => s + fin(r).failedBatches, 0)}; left in buffer ${on.reduce((s, r) => s + fin(r).buffered, 0)}.`,
   );
@@ -261,6 +280,14 @@ const steady = await compare(
   {},
   RATE,
 );
+if (steadyOnly) {
+  const baseline = await compare('A/A fixed-rate control, both disabled', {}, RATE, 'disabled');
+  const delta = pct(steady.A.mean, steady.B.mean);
+  const noise = pct(baseline.A.mean, baseline.B.mean);
+  console.log(`Mean latency change ${f(delta, 2)}%, A/A change ${f(noise, 2)}%, target <5%.`);
+  console.log('Fixed-rate diagnostic only. No saturation or resilience results.');
+  process.exit(0);
+}
 const saturation = await compare(
   `B. Saturation: closed loop, ${CONCURRENCY} concurrent clients (app context, like ShopSphere)`,
   {},

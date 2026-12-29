@@ -2,14 +2,20 @@
 
 **AI-powered incident detection, root cause hints and approved recovery for web applications.**
 
-Sentinel AI watches application telemetry, classifies abnormal behaviour with a trained model, opens incidents with supporting evidence, recommends an investigation, and closes the loop only after an operator approves a recovery and live predictions confirm it worked.
+Sentinel AI detects incidents, ranks likely causes and helps operators investigate. The [Phase 9 Recovery Center](docs/phase-9.md) lets authorized users rehearse an approved change against an isolated ShopSphere fixture and verify or revert it. The live monitor alone resolves live incidents.
 
-> **Status: v0.2 + Phases 2 and 3 of 12.** Sentinel has two strictly separate modes:
+> **Phase 12 in progress** · Sentinel keeps simulation and live monitoring separate.
+>
+> - **[Offline portfolio demo](docs/phase-12.md)** · Open `showcase/index.html` in Chrome to investigate a synthetic checkout slowdown and save a report. No login or server is needed.
+> - **Simulation → Reports** · Filter simulation incidents by time and project in the signed-in console. Export aggregate status and severity counts as JSON.
+> - **[Render pilot](docs/render-pilot.md)** · Prepare a single-origin dashboard, API and Socket.IO service with a dedicated Atlas database. The pilot starts with new registration disabled.
+>
+> - **[Infrastructure Map](docs/phase-10.md)** in Live Monitoring shows sampled service calls, database dependencies and open incidents. Inspect a node in 3D or use the keyboard-accessible list.
 >
 > - **Simulation** (Phase 1): a built-in simulator. Its data is labelled **SIMULATED DATA**, and recovery resets only the simulator.
 > - **Live** (Phase 3): real telemetry from **[ShopSphere](shopsphere/README.md)** (Phase 2, an independent multi-service shop) collected by the `@sentinel-ai/sdk` package. Live incidents are **rule-based**. The synthetic ML model is not used on real telemetry, and nothing is recovered automatically.
 >
-> See [ROADMAP.md](ROADMAP.md).
+> - **Recovery Center** under Live Monitoring is read-only by default. Local execution requires a pinned project, an explicit enable switch, a dry-run and a role-checked decision. See [Windows setup and tests](docs/phase-9.md), the [recovery runbook](docs/recovery-runbook.md) and [roadmap](ROADMAP.md).
 
 ---
 
@@ -293,7 +299,7 @@ Run from the repository root.
 6. Try **Cache misses**. Database time rises there too, which shows why correlation alone can't establish a cause.
 7. Open **Incidents** → the incident to see the timeline, evidence and before/after metrics.
 
-Recovery affects only the simulator. No operating system setting, real service, external infrastructure or cloud resource is ever touched.
+The Simulation Laboratory’s recovery affects only the simulator. No operating system setting, real service, external infrastructure or cloud resource is ever touched.
 
 ## Machine learning
 
@@ -368,7 +374,7 @@ npm run build
 | `packages/monitoring-sdk/tests` (35) | Config validation, histograms, aggregators, batching, retry/backoff, bounded buffer, unauthorized stop, shutdown flush, privacy filters, middleware, Mongoose/Redis/BullMQ adapters |
 | `frontend/src/**/*.test.ts` (6) | Bounded chart buffers, formatting, role matrix                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (77 service and shared tests, 9 frontend tests); see [shopsphere/README.md](shopsphere/README.md#testing). UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
+Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (77 service and shared tests, 9 frontend tests); see [shopsphere/README.md](shopsphere/README.md#testing). Run the [automated browser and load checks](docs/phase-11.md) alongside the [manual test plan](docs/development/manual-test-plan.md).
 
 ## Security model
 
@@ -391,8 +397,8 @@ Each API test file uses its own randomly named database and drops it afterwards.
 - The classifier is trained and evaluated on synthetic data from the same generator. It has no "unknown" class and handles single faults only.
 - Organization invitations and member management are not implemented (memberships exist in the data model, and the seed adds a viewer to demonstrate roles).
 - Simulations stop when the API restarts. Sessions left running are marked `interrupted`, and active incidents persist and resume when monitoring restarts.
-- Single API process. Socket.IO has no Redis adapter yet, so horizontal scaling is a future phase.
-- UI testing is manual. Playwright is planned for Phase 11.
+- A single API process remains the default. The optional Socket.IO Redis relay shares room events and session disconnects across servers.
+- [Phase 11 verification](docs/phase-11.md) covers the Playwright console journey, ingestion and socket load checks, and CI.
 
 ## Roadmap
 

@@ -120,6 +120,7 @@ export default function LiveIncidentsPage() {
                   </p>
                   {i.analysis && <CauseRanking analysis={i.analysis} />}
                   <LinkButton to={`/live/copilot?incident=${i.id}`} size="sm" variant="outline" className="my-2">Ask Copilot</LinkButton>
+                  {i.status==='open'&&<LinkButton to={'/live/recovery?incident='+i.id} size="sm" variant="outline" className="ml-2">Recovery plan</LinkButton>}
                   <Evidence projectId={project?.id} id={i.id} service={i.service} opened={i.openedAt} />
                   <EChart
                     className="h-36"

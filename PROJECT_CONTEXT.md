@@ -205,3 +205,23 @@ The [read-only Copilot](docs/phase-8.md) at `/live/copilot` uses session-authent
 ## 19. Phase 8.5 investigations
 
 The [investigation workspace](docs/phase-8.5.md) adds six-question local context, replay from incident evidence and paired request spans, prior matching resolutions, ShopSphere payment failure markers, sampled checkout exposure estimates, minute-rollup comparisons and local postmortem drafts. The dashboard warning is a short linear projection with freshness and sample guards. It has no authority over incident state. Work stays on the existing authenticated live APIs. Simulation and automatic remediation remain separate.
+
+## 20. Phase 9 controlled recovery
+
+The [Recovery Center](docs/phase-9.md) is a protected view at `/live/recovery`. The independent lab project pin and global opt-in default to off. Preserve that boundary. Event records, configuration and fixture-job completion commit together using the revision of one MongoDB document. The worker never invokes shell commands, container control, arbitrary addresses or storefront operations. The simulation manager, live monitor, ONNX classifier and Qwen retain their existing responsibilities.
+
+Review `packages/shared/src/recovery.ts`, `backend/src/services/recovery/`, `frontend/src/pages/live/recovery-page.tsx`, the [architecture](docs/architecture/overview.md), [API](docs/api/reference.md) and [operator runbook](docs/recovery-runbook.md). Never infer live resolution from a lab outcome. Keep the SDK overhead target open pending a comparable benchmark.
+
+## 21. Phase 10 infrastructure visualization
+
+The [Infrastructure Map](docs/phase-10.md) at `/live/observability/infrastructure` is a read-only view of the existing dependencies and open incidents endpoints. Keep node identity keyed by full service name and reset selection on project changes. The trace window applies to sampled calls. Health and open incidents are current across environments. The map adds no collection, backend worker, incident rules or control actions.
+
+## 22. Phase 11 verification
+
+See [Phase 11 verification](docs/phase-11.md) for browser and load checks. The browser suite runs against the built SPA on a temporary API port with a dedicated database. Preserve the exact empty-state heading, viewport checks and disabled recovery assertions. The optional Redis relay forwards named-room events and session disconnects. Keep simulation ownership and background processing separate from socket fan-out. Track the SDK overhead benchmark independently.
+
+## 23. Phase 12 portfolio and reporting
+
+The [Render deployment](docs/render-pilot.md) has its own opt-in startup path. It checks release assets before importing the compiled server and uses a dedicated Atlas database. Registration defaults closed on Render and stays open locally. Preserve the distinction between the standalone portfolio replay and the authenticated application.
+
+The [standalone showcase](docs/phase-12.md) contains only synthetic replay data and published aggregate benchmark figures. Its three static assets must remain independent of the private API, sockets, environment files and accounts. The protected console route `/reports` uses the simulation incident endpoint and the current project selection. It excludes live incidents, limits pagination and marks incomplete reports. Run the standalone check with `npm run test:showcase`. Recording is optional. The release artifact does not publish anything.

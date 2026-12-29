@@ -69,6 +69,10 @@ export function createApp(services: Services): Express {
     }),
   );
   // SDK ingestion (API-key auth, own body limit, gzip): mounted before the browser JSON parser and CSRF.
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use('/api/v1/telemetry', createTelemetryRouter(services));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());

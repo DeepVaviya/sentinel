@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -17,8 +17,6 @@ type Out = z.output<typeof loginSchema>;
 
 export default function LoginPage() {
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const form = useForm<In, unknown, Out>({
     resolver: zodResolver(loginSchema),
@@ -28,8 +26,6 @@ export default function LoginPage() {
     mutationFn: endpoints.login,
     onSuccess: ({ session }) => {
       qc.setQueryData(queryKeys.session, session);
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== '/login' ? from : '/', { replace: true });
     },
   });
   const { errors } = form.formState;

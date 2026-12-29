@@ -64,6 +64,23 @@ it('keeps absent data unknown and computes only explicitly requested basket expo
   expect(report(i, data)).toContain('No retained checkout samples');
   expect(report(i, data)).toContain('Still open');
 });
+it('exports linked rehearsals with independent evidence and printable Markdown controls', () => {
+  const linked = {
+    ...data,
+    lab: ['Run 7 · ROLLED_BACK'],
+    events: [
+      ...data.events,
+      { kind: 'lab' as const, ts, service: 'shopsphere-lab/catalog', text: 'Restored snapshot' },
+    ],
+  };
+  const draft = report(i, linked);
+  expect(draft).toContain('Run 7 · ROLLED_BACK');
+  expect(draft).toContain('Restored snapshot');
+  expect(draft).toContain('Still open');
+  expect(renderToStaticMarkup(createElement(Postmortem, { data: linked, incident: i }))).toContain(
+    'Print report',
+  );
+});
 it('renders the single-event state without fabricating links, lost revenue or prior incidents', () => {
   const props = { data, incident: i };
   expect(renderToStaticMarkup(createElement(Replay, props))).toContain('Replay position');

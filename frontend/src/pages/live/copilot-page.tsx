@@ -292,6 +292,7 @@ function Investigation({ incident: i }: { incident: LiveIncidentDTO }) {
                 <div className="my-3 flex flex-wrap gap-2">
                   {[
                     ...prompts,
+                    'Which recovery action is safest?',
                     i.status === 'resolved' ? 'How did this incident recover?' : 'Why is it still open?',
                   ].map((p) => (
                     <button
@@ -526,7 +527,14 @@ export default function CopilotPage() {
             {historic.isFetching && !selected ? (
               <p>Loading incident…</p>
             ) : selected ? (
-              <Investigation key={selected.id} incident={selected} />
+              <>
+                {selected.status === 'open' && (
+                  <LinkButton className="mb-3" variant="outline" to={'/live/recovery?incident=' + selected.id}>
+                    Review recovery proposal
+                  </LinkButton>
+                )}
+                <Investigation key={selected.id} incident={selected} />
+              </>
             ) : (
               <p className="text-sm text-muted">
                 The requested incident is outside this selection. Choose another incident or change the

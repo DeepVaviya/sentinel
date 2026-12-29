@@ -23,11 +23,13 @@ export default defineConfig({
   preview: { port: 4173 },
   build: {
     target: 'es2022',
-    sourcemap: true,
+    // The public Render build serves this directory directly. Keep local debugging unchanged.
+    sourcemap: process.env.SENTINEL_RENDER_PILOT !== 'true',
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
         manualChunks: (id: string) => {
+          if (id.includes('node_modules/three/')) return 'three';
           if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) return 'echarts';
           if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'react';
           return undefined;

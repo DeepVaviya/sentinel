@@ -128,3 +128,31 @@
     scroll-behavior: auto !important;
   }
 }
+
+@media print {
+  body:has(.incident-print) *:not(:has(.incident-print), .incident-print, .incident-print *) {
+    display: none !important;
+  }
+  body:has(.incident-print),
+  body:has(.incident-print) :has(.incident-print),
+  .incident-print {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: white !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .incident-print * {
+    color: black !important;
+  }
+  .incident-print h3 {
+    break-after: avoid;
+    font-size: 14pt;
+  }
+  .incident-print p {
+    break-inside: avoid;
+  }
+}

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Sentinel AI · Checkout incident replay</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./screen.css">
+  <script src="./replay.js" defer></script>
+</head>
+<body>
+  <header><div class="bar">
+    <div class="brand"><svg width="30" height="32" viewBox="0 0 32 34" aria-hidden="true"><path d="M16 2 29 8v10l-4 7-9 7-9-7-4-7V8Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 17h7l3-7 4 14 3-7h7" stroke="currentColor" stroke-width="2" fill="none"/></svg>Sentinel AI</div>
+    <span class="badge">Simulation only</span>
+    <nav aria-label="Showcase"><a href="#replay">Incident replay</a><a href="#report">Report</a><a href="#architecture">Architecture</a></nav>
+  </div></header>
+  <main>
+    <noscript>Enable JavaScript to step through the offline replay.</noscript>
+    <section id="replay" aria-labelledby="title">
+      <p class="label">SHOPSPHERE &nbsp; / &nbsp; INCIDENT 024</p>
+      <div class="row">
+        <h1 id="title">Why did checkout slow down?</h1>
+        <button id="restart">Restart replay</button>
+      </div>
+      <p>Follow a simulated database slowdown from the first alert through four recovery checks.</p>
+      <div class="layout">
+        <article>
+          <div class="row"><h2>Checkout path</h2><span id="clock" class="mono"></span></div>
+          <div class="path" aria-label="Call direction">
+            <div>Gateway<strong id="gateway"></strong></div><span>→</span>
+            <div>Orders<strong id="orders"></strong></div><span>→</span>
+            <div id="database">MongoDB<strong id="mongo"></strong></div>
+          </div>
+          <div class="row"><h3>Database latency</h3><span class="mono">ms · 15 s intervals</span></div>
+          <svg id="chart" viewBox="0 0 600 225" role="img" aria-label="Database latency. Exact values appear in the sample table.">
+            <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#51dbce" stop-opacity=".24"/><stop offset="1" stop-color="#51dbce" stop-opacity="0"/></linearGradient></defs>
+            <path d="M54 20H580M54 105H580M54 190H580" class="grid"/>
+            <g fill="#a6b6c9" font-size="14"><text x="6" y="25">5000</text><text x="6" y="110">2500</text><text x="35" y="195">0</text><text x="54" y="217">0s</text><text x="307" y="217">60s</text><text x="544" y="217">120s</text></g>
+            <path id="area" fill="url(#fade)"/><path id="line" fill="none" stroke="#51dbce" stroke-width="3" stroke-linejoin="round"/>
+            <g id="points"></g>
+          </svg>
+          <details><summary>View samples</summary>
+            <table><thead><tr><th>Time</th><th>DB latency</th><th>Health check</th></tr></thead><tbody id="samples"></tbody></table>
+          </details>
+        </article>
+        <article class="investigation">
+          <div class="row"><h2>Investigation</h2><span id="status" class="badge"></span></div>
+          <div role="status" aria-live="polite" aria-atomic="true"><h3 id="stage"></h3><p id="evidence"></p></div>
+          <div class="progress"><div class="row"><h3>Healthy checks</h3><span id="count" class="mono"></span></div><div id="segments" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+          <div class="buttons"><button id="back">Back</button><button class="primary" id="next">Next</button></div>
+        </article>
+      </div>
+      <p class="note">Synthetic samples · Nested timings include downstream calls. Each step advances a recorded scenario. No infrastructure is changed.</p>
+    </section>
+    <section id="report" hidden aria-labelledby="report-title">
+      <p class="label">SHOPSPHERE &nbsp; / &nbsp; INCIDENT 024</p>
+      <div class="row"><h1 id="report-title">Incident report</h1><button id="save">Save report</button></div>
+      <p>Snapshot of the replay at the selected step. All timings are synthetic.</p>
+      <article><h2>Checkout latency</h2><dl id="summary"></dl></article>
+      <h2 class="section-title">Local engineering measurements</h2>
+      <p>Separate Windows test run · 29 December 2026 · Vitest 5.1.2</p>
+      <article><table><thead><tr><th>Latency</th><th>P50</th><th>P95</th><th>P99</th></tr></thead><tbody>
+        <tr><th>Batch ingestion</th><td>71.67 ms</td><td>210.64 ms</td><td>223.32 ms</td></tr>
+        <tr><th>Socket delivery</th><td>4.42 ms</td><td>10.49 ms</td><td>16.34 ms</td></tr>
+      </tbody></table><p>400 events at 401 events/s. All 600 deliveries arrived in order. All 12 subscribers were revoked on logout. Zero leaked events.</p>
+      <p>One local run. The 5% SDK overhead target remains unverified.</p></article>
+    </section>
+    <section id="architecture" hidden aria-labelledby="architecture-title">
+      <p class="label">SYSTEM DESIGN</p><h1 id="architecture-title">How Sentinel works</h1>
+      <p>This page runs entirely in your browser. The full application uses the following components.</p>
+      <div class="layers">
+        <article><span class="label">01 / APPLICATION</span><h2>ShopSphere</h2><p>The gateway routes requests to authentication, products, cart, orders and payments. Workers handle background jobs. The store owns its MongoDB and Redis data.</p></article>
+        <article><span class="label">02 / EVIDENCE</span><h2>Two telemetry paths</h2><p>The SDK batches redacted events for Sentinel. OpenTelemetry exports traces independently. A recorded trace alone cannot prove the SDK delivered its batch.</p></article>
+        <article><span class="label">03 / ANALYSIS</span><h2>Sentinel API</h2><p>Sentinel stores evidence in its own database and streams project updates through Socket.IO. Operators can inspect incidents and suggested causes without a language model.</p></article>
+        <article><span class="label">04 / CONTROL</span><h2>Recovery boundaries</h2><p>The Recovery Center gates approved changes to an isolated lab fixture. Live monitoring evaluates recovery independently. Missing telemetry cannot confirm recovery.</p></article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

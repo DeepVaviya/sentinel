@@ -12,6 +12,8 @@ import { authenticate, requireOrganization, requirePermission } from '../middlew
 import { csrfProtection } from '../middleware/csrf.js';
 import type { Services } from '../services/container.js';
 
+import { recoveryRouter } from '../services/recovery/routes.js';
+
 /** Versioned API: everything is mounted under /api/v1. */
 export function createApiRouter(services: Services): Router {
   const router = Router();
@@ -45,7 +47,16 @@ export function createApiRouter(services: Services): Router {
 
   // Every state-changing request below must carry a valid CSRF token.
   router.use(csrfProtection);
-  router.post('/auth/register', authLimiter, auth.register);
+  router.post('/auth/register', authLimiter, (req, res, next) => {
+    if (env.registrationOpen) return next();
+    res.status(403).json({
+      error: {
+        code: 'REGISTRATION_CLOSED',
+        message: 'New registrations are closed. Existing users can still sign in.',
+        requestId: String(req.id),
+      },
+    });
+  }, auth.register);
   router.post('/auth/login', authLimiter, auth.login);
 
   // Authenticated
@@ -59,6 +70,7 @@ export function createApiRouter(services: Services): Router {
 
   // Organization scoped
   router.use(requireOrganization);
+  router.use('/recovery', recoveryRouter(services));
   router.get('/dashboard/overview', requirePermission('project:read'), system.overview);
 
   router.get('/projects', requirePermission('project:read'), projects.list);
