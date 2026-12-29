@@ -53,6 +53,7 @@ jobs:
           node-version: '22.22.2'
           cache: npm
       - run: npm ci
+      - run: npm run test:render
       - run: npm run sdk:build
       - run: npm run lint
       - run: npm run typecheck
@@ -64,12 +65,23 @@ jobs:
       - run: npm run test -w frontend -- --pool=threads --maxWorkers=1
       - run: npm run test -w @shopsphere/tests -- --pool=threads --maxWorkers=1
       - run: npm run test -w @shopsphere/frontend -- --pool=threads --maxWorkers=1
-      - run: npm run build
+      - run: npm run render:build
       - run: npm run shop:build
       - run: npm run test:recovery:restart
       - run: npm run test:load
       - run: node node_modules/playwright-core/cli.js install --with-deps chromium
+      - run: npm run test:showcase
       - run: npm run test:e2e
+      - name: Archive simulation-only showcase
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-showcase-${{ github.sha }}
+          path: |
+            showcase/index.html
+            showcase/screen.css
+            showcase/replay.js
+          if-no-files-found: error
+          retention-days: 7
       - name: Archive verified Sentinel builds
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4

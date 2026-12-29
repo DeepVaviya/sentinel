@@ -47,7 +47,16 @@ export function createApiRouter(services: Services): Router {
 
   // Every state-changing request below must carry a valid CSRF token.
   router.use(csrfProtection);
-  router.post('/auth/register', authLimiter, auth.register);
+  router.post('/auth/register', authLimiter, (req, res, next) => {
+    if (env.registrationOpen) return next();
+    res.status(403).json({
+      error: {
+        code: 'REGISTRATION_CLOSED',
+        message: 'New registrations are closed. Existing users can still sign in.',
+        requestId: String(req.id),
+      },
+    });
+  }, auth.register);
   router.post('/auth/login', authLimiter, auth.login);
 
   // Authenticated

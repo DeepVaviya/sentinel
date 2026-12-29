@@ -219,3 +219,9 @@ The [Infrastructure Map](docs/phase-10.md) at `/live/observability/infrastructur
 ## 22. Phase 11 verification
 
 See [Phase 11 verification](docs/phase-11.md) for browser and load checks. The browser suite runs against the built SPA on a temporary API port with a dedicated database. Preserve the exact empty-state heading, viewport checks and disabled recovery assertions. The optional Redis relay forwards named-room events and session disconnects. Keep simulation ownership and background processing separate from socket fan-out. Track the SDK overhead benchmark independently.
+
+## 23. Phase 12 portfolio and reporting
+
+The [Render deployment](docs/render-pilot.md) has its own opt-in startup path. It checks release assets before importing the compiled server and uses a dedicated Atlas database. Registration defaults closed on Render and stays open locally. Preserve the distinction between the standalone portfolio replay and the authenticated application.
+
+The [standalone showcase](docs/phase-12.md) contains only synthetic replay data and published aggregate benchmark figures. Its three static assets must remain independent of the private API, sockets, environment files and accounts. The protected console route `/reports` uses the simulation incident endpoint and the current project selection. It excludes live incidents, limits pagination and marks incomplete reports. Run the standalone check with `npm run test:showcase`. Recording is optional. The release artifact does not publish anything.

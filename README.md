@@ -4,7 +4,11 @@
 
 Sentinel AI detects incidents, ranks likely causes and helps operators investigate. The [Phase 9 Recovery Center](docs/phase-9.md) lets authorized users rehearse an approved change against an isolated ShopSphere fixture and verify or revert it. The live monitor alone resolves live incidents.
 
-> **Phase 11 verification in progress** · Sentinel keeps simulation and live monitoring separate.
+> **Phase 12 in progress** · Sentinel keeps simulation and live monitoring separate.
+>
+> - **[Offline portfolio demo](docs/phase-12.md)** · Open `showcase/index.html` in Chrome to investigate a synthetic checkout slowdown and save a report. No login or server is needed.
+> - **Simulation → Reports** · Filter simulation incidents by time and project in the signed-in console. Export aggregate status and severity counts as JSON.
+> - **[Render pilot](docs/render-pilot.md)** · Prepare a single-origin dashboard, API and Socket.IO service with a dedicated Atlas database. The pilot starts with new registration disabled.
 >
 > - **[Infrastructure Map](docs/phase-10.md)** in Live Monitoring shows sampled service calls, database dependencies and open incidents. Inspect a node in 3D or use the keyboard-accessible list.
 >

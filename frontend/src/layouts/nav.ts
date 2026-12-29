@@ -43,6 +43,7 @@ export const SIMULATION_NAV: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/metrics', label: 'Simulated Metrics', icon: Gauge },
   { to: '/incidents', label: 'Incidents', icon: Siren },
+  { to: '/reports', label: 'Reports', icon: FileChartColumn },
   { to: '/simulation', label: 'Simulation Lab', icon: FlaskConical },
 ];
 
@@ -72,6 +73,5 @@ export const SECONDARY_NAV: NavItem[] = [{ to: '/settings', label: 'Settings', i
 
 /** Shown greyed out with a "Planned" tag. They are not links: these features do not exist yet. */
 export const PLANNED_NAV: Array<{ label: string; icon: LucideIcon; phase: string }> = [
-  { label: 'Reports', icon: FileChartColumn, phase: 'Phase 12' },
   { label: 'Organization', icon: Building, phase: 'Later' },
 ];

@@ -4,7 +4,7 @@ import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 import { DEFAULT_MODEL_PATH, REPO_ROOT } from './paths.js';
 
-if (process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV !== 'test' && process.env.SENTINEL_RENDER_PILOT !== 'true') {
   loadDotenv({ path: join(REPO_ROOT, '.env'), quiet: true });
 }
 
@@ -43,6 +43,7 @@ const schema = z.object({
     .default(24),
   MODEL_PATH: z.string().default(DEFAULT_MODEL_PATH),
   SERVE_FRONTEND: bool,
+  SENTINEL_REGISTRATION_OPEN: bool,
   SENTINEL_SOCKET_REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
   SENTINEL_SOCKET_PREFIX: z
     .string()
@@ -118,6 +119,7 @@ export const env = {
   metricRetentionMs: raw.METRIC_RETENTION_HOURS * 3_600_000,
   modelPath: raw.MODEL_PATH,
   serveFrontend: raw.SERVE_FRONTEND ?? isProduction,
+  registrationOpen: raw.SENTINEL_REGISTRATION_OPEN ?? (process.env.SENTINEL_RENDER_PILOT !== 'true'),
   socketRedisUrl: raw.SENTINEL_SOCKET_REDIS_URL,
   socketPrefix: raw.SENTINEL_SOCKET_PREFIX,
   telemetry: {

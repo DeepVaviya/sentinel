@@ -138,8 +138,9 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
 - GitHub Actions runs lint, type checks, tests and builds with isolated MongoDB and Redis services. Confirm the workflow on a hosted runner before release.
 - The optional Redis adapter relays room events and session disconnects. Background work still needs a single owner.
 
-## Phase 12: Deployment and portfolio presentation ⬜
+## Phase 12: Deployment and portfolio presentation 🟡
 
-- Free-tier deployment with a public demo kept in simulation mode
-- Benchmark table (hardware, workload, limitations), architecture write-up, demo video
-- Reports page
+- [Simulation-only portfolio demo](docs/phase-12.md) passed local checks at 390, 820 and 1366 px. Hosting and public verification pending.
+- Architecture diagram, local benchmark table and walkthrough prepared. A local 1440 px WebM recording succeeded. Hardware details and comparable SDK measurements remain open.
+- Authenticated console journeys including the simulation Reports page and aggregate JSON download passed on desktop, tablet and mobile.
+- [Render pilot](docs/render-pilot.md) passed local configuration and release checks. The owner also confirmed the pilot integration and browser suites passed. GitHub revision verification, Atlas provisioning and cloud verification remain open.

@@ -1,0 +1,30 @@
+# One same-origin service. Create as a new Blueprint from the repository root.
+services:
+  - type: web
+    name: sentinel-ai-pilot
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev && npm run render:build
+    startCommand: node scripts/render/start.mjs
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: NODE_VERSION
+        value: "22.22.2"
+      - key: NODE_ENV
+        value: production
+      - key: SENTINEL_RENDER_PILOT
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SENTINEL_REGISTRATION_OPEN
+        value: "false"
+      - key: SENTINEL_RECOVERY_ENABLED
+        value: "false"
+      - key: OBS_ENABLED
+        value: "false"
+      - key: SENTINEL_COPILOT
+        value: "false"

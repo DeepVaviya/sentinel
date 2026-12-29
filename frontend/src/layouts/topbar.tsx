@@ -30,6 +30,7 @@ const SECTION_LABELS: Record<string, string> = {
   metrics: 'Simulated Metrics',
   live: 'Live Overview',
   incidents: 'Incidents',
+  reports: 'Reports',
   simulation: 'Simulation Lab',
   settings: 'Settings',
 };
@@ -56,7 +57,7 @@ const LIVE_RANGE_LABELS: Record<LiveRange, string> = {
   '24h': 'Last 24 hours',
 };
 
-const SIMULATION_SECTIONS = new Set(['', 'metrics', 'incidents', 'simulation']);
+const SIMULATION_SECTIONS = new Set(['', 'metrics', 'incidents', 'reports', 'simulation']);
 
 /** Always tells the user where the numbers on screen come from. */
 function DataSourceIndicator({ section }: { section: string }) {

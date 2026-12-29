@@ -1,0 +1,80 @@
+* { box-sizing: border-box }
+:root { color-scheme: dark; --ink: #edf4ff; --mint: #69e8d4; --dim: #a6b6c9; --border: #26364a; --red: #ff987e; font: 15px/1.55 system-ui, sans-serif; color: var(--ink); background: #090f19 }
+body { margin: 0; min-height: 100vh; background: radial-gradient(80% 55% at 20% -5%, #102c34, transparent) }
+main, .bar { width: min(1140px, 92%); margin: auto }
+header { background: #0b121ded; border-bottom: 1px solid var(--border) }
+.bar, .row, .brand, nav, .buttons, .path { display: flex; align-items: center; gap: 14px }
+.bar { flex-wrap: wrap; padding: 17px 0 }
+.brand { font-size: 19px; font-weight: 700; letter-spacing: -.6px; gap: 9px }
+.brand svg, .label, .mono, summary { color: var(--mint) }
+.row { justify-content: space-between; flex-wrap: wrap }
+nav { margin-left: auto; gap: 20px }
+a { color: var(--dim); text-decoration: none; font-weight: 550; padding: 8px 0; border-bottom: 2px solid transparent }
+a[aria-current], a:hover { color: var(--ink); border-color: var(--mint) }
+main { padding: clamp(24px, 5vw, 62px) 0 }
+h1, h2, h3, p, dl { margin: 0 }
+h1 { font-size: clamp(27px, 3.6vw, 43px); line-height: 1.16; letter-spacing: -.045em }
+h2 { font-size: 19px; letter-spacing: -.03em }
+h3 { font-size: 14px; font-weight: 560 }
+p { color: var(--dim); margin-top: 10px; max-width: 79ch }
+.label, .mono, .badge, strong { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums }
+.label { font-size: 12px; letter-spacing: .12em; margin: 0 0 12px }
+.mono, .note { font-size: 13px }
+.badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: #123230; color: var(--mint) }
+.layout, .layers { display: grid; grid-template-columns: 1.65fr 1fr; gap: 18px; margin: 30px 0 16px }
+.layers { grid-template-columns: 1fr 1fr }
+.layers h2 { margin-top: 10px }
+article { min-width: 0; padding: clamp(16px, 2.4vw, 30px); border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(130deg, #131e2f, #0f1826); box-shadow: 0 10px 28px #0002 }
+.path { margin: 24px 0 30px; gap: 2%; color: var(--dim) }
+.path div { flex: 1; text-align: center; background: #0a1320; border: 1px solid var(--border); border-radius: 10px; padding: 12px 0; font-size: clamp(11px, 1.4vw, 14px) }
+strong { display: block; font-size: clamp(12px, 1.5vw, 18px); margin-top: 4px; color: var(--ink) }
+#database.alarm, #status.alarm { background: #351e20; color: var(--red); border-color: #8e4f46 }
+#status.waiting { background: #392f1c; color: #ffda89 }
+#chart { width: 100%; display: block; margin: 15px 0 }
+.grid { stroke: var(--border); stroke-dasharray: 4 4; fill: none }
+summary { cursor: pointer; font-size: 13px }
+.investigation { display: flex; flex-direction: column }
+#stage { font-size: clamp(21px, 2vw, 27px); line-height: 1.25; font-weight: 650; margin-top: 35px; letter-spacing: -.03em }
+#evidence { margin-bottom: 24px }
+.progress { margin-top: auto }
+#segments { display: flex; gap: 6px; margin: 10px 0 25px }
+i { height: 5px; border-radius: 5px; flex: 1; background: #2a394d }
+i.done { background: var(--mint) }
+button { border: 1px solid #3a4b5f; background: #172338; color: var(--ink); border-radius: 9px; font: 600 14px system-ui; min-height: 44px; padding: 9px 15px; cursor: pointer }
+button:disabled { opacity: .48; cursor: default }
+button:not(:disabled):hover { filter: brightness(1.16) }
+.primary { background: var(--mint); border-color: transparent; color: #082825; flex: 1 }
+:focus-visible { outline: 3px solid #ffd495; outline-offset: 3px }
+.section-title, #report article { margin-top: 24px }
+dl { margin-top: 16px; display: grid; grid-template-columns: 1fr 3fr; gap: 12px }
+dt { color: var(--dim) }
+dd { margin: 0 }
+table { width: 100%; border-collapse: collapse; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums }
+td, th { border-bottom: 1px solid var(--border); padding: 10px 4px }
+th:first-child, td:first-child { text-align: left }
+th { color: var(--dim); font-weight: 500 }
+@media (min-width: 851px) and (max-height: 800px) {
+  .bar { padding: 8px 0 }
+  main { padding: 16px 0 }
+  .label { margin-bottom: 4px }
+  h1 { font-size: 30px }
+  .layout { margin: 14px 0 8px }
+  article { padding: 16px 20px }
+  .path { margin: 12px 0 }
+  .path div { padding: 6px 0 }
+  #chart { max-height: 165px; margin: 5px 0 }
+  #stage { margin-top: 16px }
+  #evidence { margin-bottom: 12px }
+  #segments { margin: 8px 0 14px }
+}
+@media (max-width: 850px) {
+  .layout, .layers { grid-template-columns: 1fr }
+  nav { margin: 0; justify-content: space-between; width: 100%; font-size: 13px; gap: 6px }
+  #stage, .layout { margin-top: 18px }
+  .bar { gap: 9px; justify-content: space-between; padding-bottom: 8px }
+  .path { gap: 4px; margin: 16px 0 }
+  #chart { margin: 8px 0 }
+  table { font-size: 12px }
+  dl { grid-template-columns: 1fr; gap: 4px }
+  dd { margin-bottom: 10px }
+}
