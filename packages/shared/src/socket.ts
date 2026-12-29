@@ -13,6 +13,7 @@ export interface ProjectSnapshot {
 }
 
 export interface ServerToClientEvents {
+  'recovery:changed': (notice: { projectId: string }) => void;
   'metrics:sample': (sample: MetricSampleDTO) => void;
   'simulation:state': (state: SimulationStateDTO) => void;
   'incident:created': (incident: IncidentDTO) => void;

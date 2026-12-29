@@ -31,6 +31,7 @@ export interface IncidentDashboard {
   outlook: Array<{ service: string; values: number[]; next: number; warning: boolean }>;
 }
 export interface InvestigationDTO {
+  lab?:string[];
   id: string;
   asOf: string;
   from: string;
@@ -39,7 +40,7 @@ export interface InvestigationDTO {
   events: Array<{
     ts: string;
     service: string;
-    kind: 'opened' | 'resolved' | 'reading' | 'failure' | 'related' | 'link';
+    kind: 'opened' | 'resolved' | 'reading' | 'failure' | 'related' | 'link' | 'lab';
     caller?: string;
     text: string;
   }>;

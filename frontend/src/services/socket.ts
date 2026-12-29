@@ -11,6 +11,7 @@ const DISPATCHED = [
   'live:telemetry',
   'live:service',
   'live:incident',
+  'recovery:changed',
 ] as const;
 
 type SentinelSocket = Socket<ServerToClientEvents, ClientToServerEvents>;

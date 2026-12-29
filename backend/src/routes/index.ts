@@ -12,6 +12,8 @@ import { authenticate, requireOrganization, requirePermission } from '../middlew
 import { csrfProtection } from '../middleware/csrf.js';
 import type { Services } from '../services/container.js';
 
+import { recoveryRouter } from '../services/recovery/routes.js';
+
 /** Versioned API: everything is mounted under /api/v1. */
 export function createApiRouter(services: Services): Router {
   const router = Router();
@@ -59,6 +61,7 @@ export function createApiRouter(services: Services): Router {
 
   // Organization scoped
   router.use(requireOrganization);
+  router.use('/recovery', recoveryRouter(services));
   router.get('/dashboard/overview', requirePermission('project:read'), system.overview);
 
   router.get('/projects', requirePermission('project:read'), projects.list);

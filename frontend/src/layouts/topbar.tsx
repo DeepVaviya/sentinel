@@ -44,6 +44,7 @@ const LIVE_SECTION_LABELS: Record<string, string> = {
   observability: 'Observability',
   incidents: 'Live Incidents',
   copilot: 'AI Copilot',
+  recovery: 'Recovery Center',
   integrations: 'SDK Integrations',
 };
 

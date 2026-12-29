@@ -117,11 +117,13 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
 - Added incident follow-ups, replay, earlier resolutions, evidence explanations, sampled impact, natural-language comparison charts and local report drafts. See [Phase 8.5](docs/phase-8.5.md).
 - The next-minute trend projection is advisory. Measure predictive accuracy and payment marker coverage on additional live sessions before relying on them.
 
-## Phase 9: Controlled recovery automation ⬜
+## Phase 9: Controlled recovery automation (validated in the local lab)
 
-- An allow-list of reversible actions executed against ShopSphere only (isolated environment)
-- Approval policies, dry-runs, automatic rollback on failed verification
-- Never touches real or external infrastructure
+- [Recovery Center](docs/phase-9.md) with a project-pinned fixture, ten scenarios, dry-run, role-based approval, emergency stop and durable runs.
+- Four healthy evaluations, conditional rollback, manual review, outcome summaries, linked replay, advisory Copilot evidence and Markdown reports.
+- CPU pressure is simulated. Network outages and 5xx responses use local gates. Container restarts and live business jobs remain outside the registry.
+- Local API tests verified developer-to-admin handoff, viewer restrictions and expiry after approval permissions changed. Disposable backend restarts during verification and rollback preserved the audit trail and rejected duplicate execution.
+- The 5% SDK overhead target remains open pending a comparable benchmark.
 
 ## Phase 10: Interactive 3D infrastructure visualization ⬜
 

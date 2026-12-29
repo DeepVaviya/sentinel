@@ -2,14 +2,14 @@
 
 **AI-powered incident detection, root cause hints and approved recovery for web applications.**
 
-Sentinel AI watches application telemetry, classifies abnormal behaviour with a trained model, opens incidents with supporting evidence, recommends an investigation, and closes the loop only after an operator approves a recovery and live predictions confirm it worked.
+Sentinel AI detects incidents, ranks likely causes and helps operators investigate. The [Phase 9 Recovery Center](docs/phase-9.md) lets authorized users rehearse an approved change against an isolated ShopSphere fixture and verify or revert it. The live monitor alone resolves live incidents.
 
-> **Status: v0.2 + Phases 2 and 3 of 12.** Sentinel has two strictly separate modes:
+> **Status through Phase 9** · Sentinel keeps simulation and live monitoring separate.
 >
 > - **Simulation** (Phase 1): a built-in simulator. Its data is labelled **SIMULATED DATA**, and recovery resets only the simulator.
 > - **Live** (Phase 3): real telemetry from **[ShopSphere](shopsphere/README.md)** (Phase 2, an independent multi-service shop) collected by the `@sentinel-ai/sdk` package. Live incidents are **rule-based**. The synthetic ML model is not used on real telemetry, and nothing is recovered automatically.
 >
-> See [ROADMAP.md](ROADMAP.md).
+> - **Recovery Center** under Live Monitoring is read-only by default. Local execution requires a pinned project, an explicit enable switch, a dry-run and a role-checked decision. See [Windows setup and tests](docs/phase-9.md), the [recovery runbook](docs/recovery-runbook.md) and [roadmap](ROADMAP.md).
 
 ---
 
@@ -293,7 +293,7 @@ Run from the repository root.
 6. Try **Cache misses**. Database time rises there too, which shows why correlation alone can't establish a cause.
 7. Open **Incidents** → the incident to see the timeline, evidence and before/after metrics.
 
-Recovery affects only the simulator. No operating system setting, real service, external infrastructure or cloud resource is ever touched.
+The Simulation Laboratory’s recovery affects only the simulator. No operating system setting, real service, external infrastructure or cloud resource is ever touched.
 
 ## Machine learning
 

@@ -81,3 +81,15 @@ ShopSphere processes ──@sentinel-ai/sdk (in-memory aggregates → batched PO
 - **Separation:** live and simulation data never share collections, routes, socket events or pages.
 - **Rule-based only:** the synthetic ML model is not applied to live telemetry, and live incidents never trigger recovery.
 - **Details:** [../live-monitoring.md](../live-monitoring.md).
+
+## Phase 9 controlled recovery
+
+The Recovery Center consumes the existing organization-scoped live query, Phase 7 opening hypotheses and catalog estimate. Rule matches, lower risk and explicit dependency evidence determine order. A comparable history of at least five completed executions contributes a bounded ranking adjustment. The UI reports a historical mean only after three successes. Neither value represents a probability. Copilot supplies read-only cited suggestions. The recovery router never receives LLM output.
+
+The lab is an in-process catalog and test worker backed by a separate database on the existing Sentinel MongoDB connection. The only authorized cache endpoint is loopback Redis 6380, logical database 11, with UUID-specific keys. Only fixture setup inserts an immutable catalog item and prepares a disposable key. The internal handler makes three timed requests per observation. These use database reads and cache lookups with controlled fault gates. There is no network listener on a ShopSphere process.
+
+One MongoDB queue slot per pinned project contains the run ID, revision, snapshot, execution deadline, policy, job IDs, readiness samples and chronological events. The worker polls the indexed project key every 1.25 seconds when enabled. An atomic revision comparison fences competing workers and requests. Expensive checks are read-only. The only effect of applying an action is the conditional commit of the owned fixture state, job receipts and transition together. Recovery queueing consequently needs no additional Redis consumer or cross-store transaction. Existing BullMQ analysis and ShopSphere workers run independently.
+
+The worker re-reads state on each tick. A confirmed pre-change snapshot can resume. A committed change resumes verification. An uncertain change enters rollback. Only a byte-equivalent expected configuration can be reverted, with a fresh revision and a separate observation. A failed comparison or unverified rollback freezes the slot. An admin or owner must record a manual disposition before separately resuming. A preflight read may retry twice with backoff. Side effects never retry independently.
+
+Run events are append-only through the service API. Before a new run claims the slot the preceding terminal record is archived once by run ID using insert-only semantics. Readers suppress duplicates across interrupted archival. This provides application-level history, without database-level tamper resistance. Control decisions stay on the project record. Socket.IO sends only an invalidation to the organization room. Authenticated requests fetch current data on notification, reconnect and periodic refresh. The UI caps recent history at 50 runs and linked replay at ten.

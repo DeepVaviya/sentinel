@@ -18,6 +18,7 @@ import { Select, Input } from '@/components/ui/input';
 import { LinkButton } from '@/components/ui/link-button';
 import { formatDateTime } from '@/utils/format';
 import { liveEndpoints } from '@/services/endpoints';
+import { downloadMarkdown } from './recovery-report';
 import { exposure, report, type Context } from './investigation';
 import { cn } from '@/utils/cn';
 
@@ -530,12 +531,7 @@ export function Postmortem({ data, incident }: PanelProps) {
     }
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'incident-' + incident.id + '.txt';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadMarkdown('incident-' + incident.id, text);
   }
   return (
     <Card>
@@ -547,7 +543,10 @@ export function Postmortem({ data, incident }: PanelProps) {
         <div className="mb-3 flex flex-wrap gap-2">
           <Button size="sm" variant="primary" onClick={download}>
             <Download className="size-4" />
-            Download report
+            Download Markdown
+          </Button>
+          <Button size="sm" onClick={() => window.print()}>
+            Print report
           </Button>
           <Button size="sm" loading={busy} onClick={() => void generate()}>
             <Bot className="size-4" />
@@ -559,7 +558,7 @@ export function Postmortem({ data, incident }: PanelProps) {
             No validated model summary was added. The evidence report is available.
           </p>
         )}
-        <div className="space-y-2 rounded-xl border border-border bg-bg p-4">
+        <div className="incident-print space-y-2 rounded-xl border border-border bg-bg p-4">
           {text.split('\n\n').map((p, k) =>
             p.startsWith('#') ? (
               <h3 key={k} className="pt-3 text-sm font-semibold text-fg">

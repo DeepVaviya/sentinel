@@ -145,7 +145,9 @@ export function report(i: LiveIncidentDTO, d: InvestigationDTO, ai?: CopilotRepl
     'Concurrent activity cannot establish lost revenue or causation.',
     ...(d.truncated || d.impact.scope === 'unavailable' ? ['Some telemetry is unavailable or limited.'] : []),
     '## Timeline',
-    ...d.events.map((e) => '- ' + e.ts + ' · ' + e.service + ' · ' + e.text + ' [1, 3]'),
+    ...d.events.map(
+      (e) => '- ' + e.ts + ' · ' + e.service + ' · ' + e.text + (e.kind === 'lab' ? ' [Lab]' : ' [1, 3]'),
+    ),
     '## Recurrence',
     d.prior.length
       ? 'Earlier resolved matches for this rule, environment and service [4]'
@@ -153,12 +155,24 @@ export function report(i: LiveIncidentDTO, d: InvestigationDTO, ai?: CopilotRepl
     ...d.prior.map(
       (p) => '- ' + p.openedAt + ' to ' + p.resolvedAt + ' · ' + (p.recovery ?? 'Resolution recorded'),
     ),
+    ...(d.lab?.length
+      ? [
+          '## Controlled recovery',
+          'Lab events describe isolated rehearsals. Only live rules establish resolution.',
+          ...d.lab.map((line) => '- ' + line),
+        ]
+      : []),
     '## Suggested checks',
     ...(i.analysis?.causes.length
       ? i.analysis.causes.map((c) => c.action)
       : ['Review the first failing spans and compare with recent deployments.']
     ).map((s) => '- ' + s),
     '## Sources',
+    ...(d.lab?.length
+      ? [
+          '[Lab] Recovery Center audit events for this incident. Measurements are from isolated fixture probes.',
+        ]
+      : []),
     '[1] Live incident ' + i.id + ' and recorded evaluations',
     '[2] Opening analysis · ' + (i.analysis?.traceCount ?? 0) + ' sampled traces',
     '[3] Retained spans, minute rollups, log counts, payment markers and nearby incidents in this project and environment',

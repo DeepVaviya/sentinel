@@ -34,9 +34,17 @@ export function useLiveStream(projectId: string | null | undefined) {
     const offs = [
       socketManager.on('live:telemetry', (n) => n.projectId === projectId && refresh()),
       socketManager.on('live:service', (n) => n.projectId === projectId && refresh()),
+      socketManager.on('recovery:changed', (n) => {
+        if (n.projectId === projectId)
+          void qc.invalidateQueries({ queryKey: ['incident-review', projectId] });
+      }),
       socketManager.on('live:incident', (i) => i.projectId === projectId && refresh()),
     ];
-    const unwatch = socketManager.watchProject(projectId, () => undefined, () => undefined);
+    const unwatch = socketManager.watchProject(
+      projectId,
+      () => undefined,
+      () => undefined,
+    );
     return () => {
       offs.forEach((off) => off());
       unwatch();
@@ -52,7 +60,14 @@ export function useLiveFilters() {
   const range = useUiStore((s) => s.liveRange);
   const environment = useUiStore((s) => s.liveEnvironment);
   const filters: LiveFilters | null = project ? { projectId: project.id, range, environment } : null;
-  return { project, projects, projectsPending: isPending, projectsError: error, refetchProjects: refetch, filters };
+  return {
+    project,
+    projects,
+    projectsPending: isPending,
+    projectsError: error,
+    refetchProjects: refetch,
+    filters,
+  };
 }
 
 /** A LIVE query keyed under ['live', projectId, ...]. Polls every 15 s only while the socket is down. */
@@ -63,7 +78,13 @@ export function useLiveQuery<T>(
   opts: { enabled?: boolean } = {},
 ) {
   const connected = useConnectionStore((s) => s.status === 'connected');
-  const queryKey: QueryKey = ['live', filters?.projectId, ...key, filters?.range, filters?.environment ?? 'all'];
+  const queryKey: QueryKey = [
+    'live',
+    filters?.projectId,
+    ...key,
+    filters?.range,
+    filters?.environment ?? 'all',
+  ];
   return useQuery({
     queryKey,
     queryFn: () => fetcher(filters!),
