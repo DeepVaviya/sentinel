@@ -34,7 +34,12 @@ try {
     const pauseForVideo = async () => {
       if (record) await new Promise((resolve) => setTimeout(resolve, 3500));
     };
-    const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const fits = async () => {
+      const widthFits = await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      );
+      assert.ok(widthFits, 'Showcase must fit within the browser viewport');
+    };
     const click = (name) => page.getByRole('button', { name, exact: true }).click();
     const visible = (name, section = '#replay') =>
       page.locator(section).getByText(name, { exact: true }).waitFor({ state: 'visible' });

@@ -1,3 +1,4 @@
+/* global document:readonly, window:readonly, location:readonly, Blob:readonly, URL:readonly, setTimeout:readonly */
 'use strict';
 
 function scenario() {
