@@ -4,7 +4,9 @@
 
 Sentinel AI detects incidents, ranks likely causes and helps operators investigate. The [Phase 9 Recovery Center](docs/phase-9.md) lets authorized users rehearse an approved change against an isolated ShopSphere fixture and verify or revert it. The live monitor alone resolves live incidents.
 
-> **Status through Phase 9** · Sentinel keeps simulation and live monitoring separate.
+> **Phase 11 verification in progress** · Sentinel keeps simulation and live monitoring separate.
+>
+> - **[Infrastructure Map](docs/phase-10.md)** in Live Monitoring shows sampled service calls, database dependencies and open incidents. Inspect a node in 3D or use the keyboard-accessible list.
 >
 > - **Simulation** (Phase 1): a built-in simulator. Its data is labelled **SIMULATED DATA**, and recovery resets only the simulator.
 > - **Live** (Phase 3): real telemetry from **[ShopSphere](shopsphere/README.md)** (Phase 2, an independent multi-service shop) collected by the `@sentinel-ai/sdk` package. Live incidents are **rule-based**. The synthetic ML model is not used on real telemetry, and nothing is recovered automatically.
@@ -368,7 +370,7 @@ npm run build
 | `packages/monitoring-sdk/tests` (35) | Config validation, histograms, aggregators, batching, retry/backoff, bounded buffer, unauthorized stop, shutdown flush, privacy filters, middleware, Mongoose/Redis/BullMQ adapters |
 | `frontend/src/**/*.test.ts` (6) | Bounded chart buffers, formatting, role matrix                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (77 service and shared tests, 9 frontend tests); see [shopsphere/README.md](shopsphere/README.md#testing). UI testing is manual in this phase: [docs/development/manual-test-plan.md](docs/development/manual-test-plan.md).
+Each API test file uses its own randomly named database and drops it afterwards. ShopSphere's suite runs with `npm run shop:test` (77 service and shared tests, 9 frontend tests); see [shopsphere/README.md](shopsphere/README.md#testing). Run the [automated browser and load checks](docs/phase-11.md) alongside the [manual test plan](docs/development/manual-test-plan.md).
 
 ## Security model
 
@@ -391,8 +393,8 @@ Each API test file uses its own randomly named database and drops it afterwards.
 - The classifier is trained and evaluated on synthetic data from the same generator. It has no "unknown" class and handles single faults only.
 - Organization invitations and member management are not implemented (memberships exist in the data model, and the seed adds a viewer to demonstrate roles).
 - Simulations stop when the API restarts. Sessions left running are marked `interrupted`, and active incidents persist and resume when monitoring restarts.
-- Single API process. Socket.IO has no Redis adapter yet, so horizontal scaling is a future phase.
-- UI testing is manual. Playwright is planned for Phase 11.
+- A single API process remains the default. The optional Socket.IO Redis relay shares room events and session disconnects across servers.
+- [Phase 11 verification](docs/phase-11.md) covers the Playwright console journey, ingestion and socket load checks, and CI.
 
 ## Roadmap
 

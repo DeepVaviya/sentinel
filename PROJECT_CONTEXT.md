@@ -211,3 +211,11 @@ The [investigation workspace](docs/phase-8.5.md) adds six-question local context
 The [Recovery Center](docs/phase-9.md) is a protected view at `/live/recovery`. The independent lab project pin and global opt-in default to off. Preserve that boundary. Event records, configuration and fixture-job completion commit together using the revision of one MongoDB document. The worker never invokes shell commands, container control, arbitrary addresses or storefront operations. The simulation manager, live monitor, ONNX classifier and Qwen retain their existing responsibilities.
 
 Review `packages/shared/src/recovery.ts`, `backend/src/services/recovery/`, `frontend/src/pages/live/recovery-page.tsx`, the [architecture](docs/architecture/overview.md), [API](docs/api/reference.md) and [operator runbook](docs/recovery-runbook.md). Never infer live resolution from a lab outcome. Keep the SDK overhead target open pending a comparable benchmark.
+
+## 21. Phase 10 infrastructure visualization
+
+The [Infrastructure Map](docs/phase-10.md) at `/live/observability/infrastructure` is a read-only view of the existing dependencies and open incidents endpoints. Keep node identity keyed by full service name and reset selection on project changes. The trace window applies to sampled calls. Health and open incidents are current across environments. The map adds no collection, backend worker, incident rules or control actions.
+
+## 22. Phase 11 verification
+
+See [Phase 11 verification](docs/phase-11.md) for browser and load checks. The browser suite runs against the built SPA on a temporary API port with a dedicated database. Preserve the exact empty-state heading, viewport checks and disabled recovery assertions. The optional Redis relay forwards named-room events and session disconnects. Keep simulation ownership and background processing separate from socket fan-out. Track the SDK overhead benchmark independently.

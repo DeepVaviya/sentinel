@@ -125,16 +125,18 @@ Real telemetry from ShopSphere into Sentinel. Live data never mixes with simulat
 - Local API tests verified developer-to-admin handoff, viewer restrictions and expiry after approval permissions changed. Disposable backend restarts during verification and rollback preserved the audit trail and rejected duplicate execution.
 - The 5% SDK overhead target remains open pending a comparable benchmark.
 
-## Phase 10: Interactive 3D infrastructure visualization ⬜
+## Phase 10: Interactive 3D infrastructure visualization (validated locally)
 
-- Three.js / React Three Fiber service map built from traces, with incident overlays
-- GSAP-driven transitions with reduced-motion fallbacks
+- [Infrastructure Map](docs/phase-10.md) uses Three.js and React Three Fiber to display sampled calls, health and project-scoped incident overlays. The existing 2D Dependency Map remains available.
+- GSAP camera transitions respect reduced motion. Rendering runs on demand, with a list for large graphs or unavailable WebGL.
+- Live Chrome validation matched a catalog request to its trace, checked the service details and zero open incidents, and confirmed project switching cleared the selection. Active incident overlays and WebGL fallback were checked with isolated sample data.
 
-## Phase 11: Performance testing and CI/CD ⬜
+## Phase 11: Performance testing and CI/CD 🟡
 
-- Playwright end-to-end suite (desktop, tablet, mobile), load tests for ingestion and sockets
-- GitHub Actions: lint, typecheck, tests (MongoDB service container), build
-- Socket.IO Redis adapter for horizontal scaling
+- [Local verification](docs/phase-11.md) passed all three Playwright journeys on desktop, tablet and mobile after a fresh frontend build.
+- The local ingestion and Socket.IO load test passed persistence, deduplication, ordered delivery, room isolation and logout checks across two servers.
+- GitHub Actions runs lint, type checks, tests and builds with isolated MongoDB and Redis services. Confirm the workflow on a hosted runner before release.
+- The optional Redis adapter relays room events and session disconnects. Background work still needs a single owner.
 
 ## Phase 12: Deployment and portfolio presentation ⬜
 

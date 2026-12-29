@@ -5,6 +5,7 @@ import { connectWithRetry, disconnectDatabase } from './config/database.js';
 import { createApp } from './app.js';
 import { createServices } from './services/container.js';
 import { createSocketServer } from './sockets/index.js';
+import { installRedisAdapter } from './sockets/redis.js';
 
 import { startWorker } from './services/recovery/engine.js';
 async function main() {
@@ -14,6 +15,11 @@ async function main() {
   const app = createApp(services);
   const httpServer = createServer(app);
   const io = createSocketServer(httpServer, services, logger);
+  if (env.socketRedisUrl) {
+    if (env.sessionSecretIsEphemeral) throw Error('Set a shared SESSION_SECRET for clustered sockets');
+    await installRedisAdapter(io, env.socketRedisUrl, env.socketPrefix, logger);
+    logger.info('Socket.IO Redis relay ready');
+  }
 
   if (env.sessionSecretIsEphemeral) {
     logger.warn(

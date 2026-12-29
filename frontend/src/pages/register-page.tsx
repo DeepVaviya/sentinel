@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -17,7 +17,6 @@ type Out = z.output<typeof registerSchema>;
 
 export default function RegisterPage() {
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const form = useForm<In, unknown, Out>({
     resolver: zodResolver(registerSchema),
     defaultValues: { name: '', email: '', password: '', organizationName: '' },
@@ -27,7 +26,6 @@ export default function RegisterPage() {
     onSuccess: ({ session }) => {
       qc.setQueryData(queryKeys.session, session);
       toast.success('Welcome to Sentinel', { description: 'Create a project, then start a simulation.' });
-      navigate('/projects', { replace: true });
     },
     onError: (err) => {
       if (err instanceof ApiError) {

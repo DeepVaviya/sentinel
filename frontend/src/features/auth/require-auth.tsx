@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { LogoMark } from '@/components/brand/logo';
 import { ErrorState } from '@/components/ui/feedback';
@@ -55,6 +55,23 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 export function RedirectIfAuthenticated({ children }: { children: ReactNode }) {
   const { data, isPending } = useSession();
   if (isPending) return <FullScreenLoader />;
-  if (data) return <Navigate to="/" replace />;
+  return <AuthEntry signedIn={!!data}>{children}</AuthEntry>;
+}
+
+// Mount only after the initial session check. A signed-in visitor opening an
+// auth URL goes home. A guest completing the form gets its intended destination.
+function AuthEntry({ signedIn, children }: { signedIn: boolean; children: ReactNode }) {
+  const [signedInAtEntry] = useState(signedIn);
+  const location = useLocation();
+  if (signedIn) {
+    if (signedInAtEntry) return <Navigate to="/" replace />;
+    if (/^\/register\/?$/i.test(location.pathname)) return <Navigate to="/projects" replace />;
+    const from = (location.state as { from?: unknown } | null)?.from;
+    const local =
+      typeof from === 'string' &&
+      /^\/(?![/\\])/.test(from) &&
+      !/^\/(login|register)\/?([?#]|$)/i.test(from);
+    return <Navigate to={local ? from : '/'} replace />;
+  }
   return <>{children}</>;
 }

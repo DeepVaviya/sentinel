@@ -1,0 +1,83 @@
+name: Sentinel verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinel-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - '27018:27017'
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      shop-mongo:
+        image: mongo:7
+        ports:
+          - '27019:27017'
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - '6380:6379'
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      MONGODB_URI_TEST: mongodb://127.0.0.1:27018
+      SHOP_TEST_MONGO_URI: mongodb://127.0.0.1:27019
+      SHOP_TEST_REDIS_URL: redis://127.0.0.1:6380/12
+      TEST_RECOVERY_REDIS: '1'
+      TEST_ANALYSIS_REDIS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+          cache: npm
+      - run: npm ci
+      - run: npm run sdk:build
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run sdk:typecheck
+      - run: npm run shop:typecheck
+      - run: npm run test:ml
+      - run: npm run test -w @sentinel-ai/sdk -- --pool=threads --maxWorkers=1
+      - run: npm run test -w backend -- --pool=threads --maxWorkers=1
+      - run: npm run test -w frontend -- --pool=threads --maxWorkers=1
+      - run: npm run test -w @shopsphere/tests -- --pool=threads --maxWorkers=1
+      - run: npm run test -w @shopsphere/frontend -- --pool=threads --maxWorkers=1
+      - run: npm run build
+      - run: npm run shop:build
+      - run: npm run test:recovery:restart
+      - run: npm run test:load
+      - run: node node_modules/playwright-core/cli.js install --with-deps chromium
+      - run: npm run test:e2e
+      - name: Archive verified Sentinel builds
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-build-${{ github.sha }}
+          path: |
+            backend/dist/
+            frontend/dist/
+            packages/monitoring-sdk/dist/
+          if-no-files-found: error
+          retention-days: 7
